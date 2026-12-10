@@ -2,19 +2,47 @@ import React, { useState, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { MochiCharacter, MochiMood } from './Characters';
 import {
+  ExperienceConfig,
   INITIAL_NO_REACTIONS,
   FURTHER_NO_REACTIONS,
   NoReaction,
+  TextAlignment,
 } from '../data/experienceContent';
+import { EditableButton, EditableText } from './InlineEditable';
+import { useInlineEditor } from './InlineEditorContext';
 
 interface TrustQuestionSceneProps {
+  config: ExperienceConfig;
+  onPatchConfig?: (patch: Partial<ExperienceConfig>) => void;
   onYes: () => void;
 }
 
-export const TrustQuestionScene: React.FC<TrustQuestionSceneProps> = ({ onYes }) => {
+export const TrustQuestionScene: React.FC<TrustQuestionSceneProps> = ({
+  config,
+  onPatchConfig,
+  onYes,
+}) => {
+  const { isEditMode } = useInlineEditor();
   const [noCount, setNoCount] = useState(0);
   const [currentReaction, setCurrentReaction] = useState<NoReaction | null>(null);
   const lastRandomIndex = useRef<number>(-1);
+
+  const trustIntroLine =
+    config.trustIntroLine ??
+    'Okay... before I show it to you, I need to ask you something.';
+  const trustQuestion =
+    config.trustQuestion ?? 'Do you trust me as your best friend?';
+  const trustYesLabel = config.trustYesLabel ?? 'YES';
+  const trustNoLabel = config.trustNoLabel ?? 'NO';
+
+  const setAlignment = (key: string, align: TextAlignment) => {
+    onPatchConfig?.({
+      textAlignOverrides: {
+        ...(config.textAlignOverrides ?? {}),
+        [key]: align,
+      },
+    });
+  };
 
   const handleNo = () => {
     const nextCount = noCount + 1;
@@ -52,7 +80,7 @@ export const TrustQuestionScene: React.FC<TrustQuestionSceneProps> = ({ onYes })
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.98 }}
       transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-      className="relative z-10 min-h-[100dvh] w-full flex flex-col items-center justify-center px-6 py-12"
+      className="relative z-10 min-h-[100dvh] w-full flex flex-col items-center justify-center px-6 py-16"
     >
       <div className="w-full max-w-xl mx-auto flex flex-col items-center text-center">
         {/* Mochi's stage — shifts playfully with each No */}
@@ -66,7 +94,7 @@ export const TrustQuestionScene: React.FC<TrustQuestionSceneProps> = ({ onYes })
         </div>
 
         {/* Dynamic reaction bubble for the Please Loop */}
-        <div className="min-h-[56px] flex items-center justify-center mb-4 px-2">
+        <div className="min-h-[56px] w-full flex items-center justify-center mb-4 px-2">
           <AnimatePresence mode="wait">
             {currentReaction ? (
               <motion.div
@@ -82,57 +110,82 @@ export const TrustQuestionScene: React.FC<TrustQuestionSceneProps> = ({ onYes })
                 </p>
               </motion.div>
             ) : (
-              <motion.p
+              <motion.div
                 key="intro-line"
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.4 }}
-                className="text-base sm:text-lg text-[#6B6158] max-w-md leading-relaxed"
+                className="w-full max-w-md"
               >
-                Okay... before I show it to you, I need to ask you something.
-              </motion.p>
+                <EditableText
+                  id="trust-intro"
+                  as="p"
+                  label="Lead-in line"
+                  value={trustIntroLine}
+                  maxLength={180}
+                  alignment={config.textAlignOverrides?.['trust-intro'] ?? 'center'}
+                  onAlignmentChange={(align) => setAlignment('trust-intro', align)}
+                  onChange={(next) => onPatchConfig?.({ trustIntroLine: next })}
+                  className="text-base sm:text-lg text-[#6B6158] leading-relaxed"
+                />
+              </motion.div>
             )}
           </AnimatePresence>
         </div>
 
         {/* The focal question */}
-        <motion.h2
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.55, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
-          className="text-3xl sm:text-4xl md:text-[2.65rem] font-medium tracking-tight text-[#2E2925] leading-[1.2] max-w-lg"
-          style={{ fontFamily: 'var(--font-serif-story)' }}
-        >
-          Do you trust me as your best friend?
-        </motion.h2>
-
-        {/* Two comfortable, always-usable buttons (No never disappears or traps her) */}
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.45, delay: 0.35 }}
+          transition={{ duration: 0.55, delay: isEditMode ? 0 : 0.2, ease: [0.16, 1, 0.3, 1] }}
+          className="w-full max-w-lg"
+        >
+          <EditableText
+            id="trust-question"
+            as="h2"
+            multiline
+            label="Question"
+            value={trustQuestion}
+            maxLength={160}
+            alignment={config.textAlignOverrides?.['trust-question'] ?? 'center'}
+            onAlignmentChange={(align) => setAlignment('trust-question', align)}
+            onChange={(next) => onPatchConfig?.({ trustQuestion: next })}
+            className="text-3xl sm:text-4xl md:text-[2.65rem] font-medium tracking-tight text-[#2E2925] leading-[1.2]"
+            style={{ fontFamily: 'var(--font-serif-story)' }}
+          />
+        </motion.div>
+
+        {/* Two comfortable, always-usable buttons (directly editable in Edit mode) */}
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, delay: isEditMode ? 0 : 0.35 }}
           className="mt-10 flex items-center justify-center gap-4 w-full max-w-xs"
         >
-          <motion.button
-            type="button"
-            onClick={onYes}
-            whileHover={{ y: -2 }}
-            whileTap={{ scale: 0.96 }}
-            className="flex-1 min-h-[52px] px-7 py-3 rounded-full bg-[#B56E6E] text-[#FFFDF8] text-base font-medium shadow-sm hover:bg-[#9E5B5B] transition-colors whitespace-nowrap shrink-0"
-          >
-            YES
-          </motion.button>
+          <div className="flex-1 flex justify-center">
+            <EditableButton
+              id="trust-yes-btn"
+              label={trustYesLabel}
+              fieldLabel="Yes button label"
+              maxLength={24}
+              onLabelChange={(next) => onPatchConfig?.({ trustYesLabel: next })}
+              onAction={onYes}
+              className="w-full min-h-[52px] px-7 py-3 rounded-full bg-[#B56E6E] text-[#FFFDF8] text-base font-medium shadow-sm hover:bg-[#9E5B5B] transition-colors whitespace-nowrap shrink-0"
+            />
+          </div>
 
-          <motion.button
-            type="button"
-            onClick={handleNo}
-            whileHover={{ y: -1 }}
-            whileTap={{ scale: 0.96 }}
-            className="flex-1 min-h-[52px] px-7 py-3 rounded-full bg-[#FFFDF8] text-[#4C443D] text-base font-medium border border-[#2E2925]/15 hover:border-[#2E2925]/30 hover:bg-[#F7F2E8] transition-colors whitespace-nowrap shrink-0"
-          >
-            NO
-          </motion.button>
+          <div className="flex-1 flex justify-center">
+            <EditableButton
+              id="trust-no-btn"
+              label={trustNoLabel}
+              fieldLabel="No button label"
+              maxLength={24}
+              onLabelChange={(next) => onPatchConfig?.({ trustNoLabel: next })}
+              onAction={handleNo}
+              className="w-full min-h-[52px] px-7 py-3 rounded-full bg-[#FFFDF8] text-[#4C443D] text-base font-medium border border-[#2E2925]/15 hover:border-[#2E2925]/30 hover:bg-[#F7F2E8] transition-colors whitespace-nowrap shrink-0"
+            />
+          </div>
         </motion.div>
       </div>
     </motion.section>

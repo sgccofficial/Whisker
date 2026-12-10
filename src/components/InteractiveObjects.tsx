@@ -1,15 +1,27 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { PAGE_LIMITS } from '../services/pageService';
+import { EditableText } from './InlineEditable';
+import { useInlineEditor } from './InlineEditorContext';
 
 /**
  * Hidden Interaction: A pressed storybook flower.
- * Tap it → petals sway/bloom softly and reveal a tiny handwritten message.
+ * Tap it -> petals sway/bloom softly and reveal a tiny handwritten message.
+ * In Edit mode, reveals the note for direct in-place editing.
  */
-export const HiddenFlowerNote: React.FC<{ message: string; className?: string }> = ({
-  message,
-  className = '',
-}) => {
+export const HiddenFlowerNote: React.FC<{
+  message: string;
+  onChangeMessage?: (next: string) => void;
+  className?: string;
+}> = ({ message, onChangeMessage, className = '' }) => {
+  const { isEditMode } = useInlineEditor();
   const [bloomed, setBloomed] = useState(false);
+
+  useEffect(() => {
+    if (isEditMode) {
+      setBloomed(true);
+    }
+  }, [isEditMode]);
 
   return (
     <div className={`relative inline-flex flex-col items-center ${className}`}>
@@ -61,16 +73,34 @@ export const HiddenFlowerNote: React.FC<{ message: string; className?: string }>
 
       <AnimatePresence>
         {bloomed && (
-          <motion.p
+          <motion.div
             initial={{ opacity: 0, y: -4, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.96 }}
             transition={{ duration: 0.25 }}
-            className="mt-1 max-w-[210px] text-center text-[#5B524A] leading-snug"
-            style={{ fontFamily: 'var(--font-handwritten)', fontSize: '1.25rem' }}
+            className="mt-1 w-[220px] text-center"
           >
-            “{message}”
-          </motion.p>
+            {isEditMode && onChangeMessage ? (
+              <EditableText
+                id="hidden-flower-note"
+                as="p"
+                multiline
+                label="Hidden flower note"
+                maxLength={PAGE_LIMITS.hiddenFlowerNote}
+                value={message}
+                onChange={onChangeMessage}
+                className="text-center text-[#5B524A] leading-snug"
+                style={{ fontFamily: 'var(--font-handwritten)', fontSize: '1.25rem' }}
+              />
+            ) : (
+              <p
+                className="text-center text-[#5B524A] leading-snug"
+                style={{ fontFamily: 'var(--font-handwritten)', fontSize: '1.25rem' }}
+              >
+                “{message}”
+              </p>
+            )}
+          </motion.div>
         )}
       </AnimatePresence>
     </div>
@@ -79,13 +109,22 @@ export const HiddenFlowerNote: React.FC<{ message: string; className?: string }>
 
 /**
  * Hidden Interaction: A tiny folded personal envelope tucked in the scrapbook corner.
- * Tap it → opens a short personal note card.
+ * Tap it -> opens a short personal note card.
+ * In Edit mode, reveals the note for direct in-place editing.
  */
-export const HiddenMiniEnvelope: React.FC<{ note: string; className?: string }> = ({
-  note,
-  className = '',
-}) => {
+export const HiddenMiniEnvelope: React.FC<{
+  note: string;
+  onChangeNote?: (next: string) => void;
+  className?: string;
+}> = ({ note, onChangeNote, className = '' }) => {
+  const { isEditMode } = useInlineEditor();
   const [opened, setOpened] = useState(false);
+
+  useEffect(() => {
+    if (isEditMode) {
+      setOpened(true);
+    }
+  }, [isEditMode]);
 
   return (
     <div className={`relative inline-flex flex-col items-center ${className}`}>
@@ -138,12 +177,26 @@ export const HiddenMiniEnvelope: React.FC<{ note: string; className?: string }> 
             transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
             className="mt-2 w-64 sm:w-72 rounded-xl paper-card p-4 text-left"
           >
-            <p
-              className="text-[#3E3731] leading-snug"
-              style={{ fontFamily: 'var(--font-handwritten)', fontSize: '1.28rem' }}
-            >
-              {note}
-            </p>
+            {isEditMode && onChangeNote ? (
+              <EditableText
+                id="hidden-envelope-note"
+                as="p"
+                multiline
+                label="Secret envelope P.S."
+                maxLength={PAGE_LIMITS.hiddenEnvelopeNote}
+                value={note}
+                onChange={onChangeNote}
+                className="text-[#3E3731] leading-snug"
+                style={{ fontFamily: 'var(--font-handwritten)', fontSize: '1.28rem' }}
+              />
+            ) : (
+              <p
+                className="text-[#3E3731] leading-snug"
+                style={{ fontFamily: 'var(--font-handwritten)', fontSize: '1.28rem' }}
+              >
+                {note}
+              </p>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

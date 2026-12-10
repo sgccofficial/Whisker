@@ -1,16 +1,22 @@
 {
   "entities": {
     "Gift": {
-      "title": "Friendship Gift",
-      "description": "A personalized, live-updatable storybook friendship card tied to a unique shareable gift ID.",
+      "title": "Whisker Page",
+      "description": "A personalized, interactive storybook page created and managed by a verified Whisker user.",
       "type": "object",
       "properties": {
         "ownerId": {
           "type": "string",
-          "description": "Firebase Auth UID of the creator who owns and can update this gift.",
+          "description": "Firebase Auth UID of the creator who owns and can update this page.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title shown on the Whisker homepage for this page.",
+          "minLength": 1,
+          "maxLength": 120
         },
         "friendLabel": {
           "type": "string",
@@ -79,16 +85,17 @@
         "createdAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp when the unique gift link was first created."
+          "description": "Timestamp when the page was first created."
         },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp when the gift was last updated."
+          "description": "Timestamp when the page was last updated."
         }
       },
       "required": [
         "ownerId",
+        "title",
         "friendLabel",
         "envelopeLabel",
         "openingLetter",
@@ -110,7 +117,7 @@
   "firestore": {
     "/gifts/{giftId}": {
       "schema": { "$ref": "#/entities/Gift" },
-      "description": "Stores each unique, live-updatable friendship gift document. Readable by single-doc get with the unique giftId; writable only by its verified ownerId."
+      "description": "Stores each Whisker storybook page document. Readable by single-doc get with exact ID; listable and writable only by its verified ownerId."
     }
   }
 }

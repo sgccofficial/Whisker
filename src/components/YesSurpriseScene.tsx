@@ -1,9 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ArrowRight } from 'lucide-react';
+import { ExperienceConfig } from '../data/experienceContent';
 import { MochiCharacter } from './Characters';
+import { EditableButton, EditableText } from './InlineEditable';
+import { useInlineEditor } from './InlineEditorContext';
 
 interface YesSurpriseSceneProps {
+  config: ExperienceConfig;
+  onPatchConfig?: (patch: Partial<ExperienceConfig>) => void;
   onOpenGift: () => void;
 }
 
@@ -18,11 +23,21 @@ const BURST_PETALS = [
   { x: 76, y: 62, rotate: -18, color: '#C9BFDC', kind: 'petal' },
 ];
 
-export const YesSurpriseScene: React.FC<YesSurpriseSceneProps> = ({ onOpenGift }) => {
+export const YesSurpriseScene: React.FC<YesSurpriseSceneProps> = ({
+  config,
+  onPatchConfig,
+  onOpenGift,
+}) => {
+  const { isEditMode } = useInlineEditor();
   // Beat 0: freeze -> Beat 1: item drops -> Beat 2: Really!! burst -> Beat 3: Okay. I have something for you.
-  const [beat, setBeat] = useState<0 | 1 | 2 | 3>(0);
+  const [beat, setBeat] = useState<0 | 1 | 2 | 3>(() => (isEditMode ? 3 : 0));
 
   useEffect(() => {
+    if (isEditMode) {
+      setBeat(3);
+      return;
+    }
+    setBeat(0);
     const t1 = window.setTimeout(() => setBeat(1), 280);
     const t2 = window.setTimeout(() => setBeat(2), 1150);
     const t3 = window.setTimeout(() => setBeat(3), 2350);
@@ -31,7 +46,12 @@ export const YesSurpriseScene: React.FC<YesSurpriseSceneProps> = ({ onOpenGift }
       window.clearTimeout(t2);
       window.clearTimeout(t3);
     };
-  }, []);
+  }, [isEditMode]);
+
+  const surpriseHeading = config.surpriseHeading ?? 'Really!!';
+  const surpriseSubtext = config.surpriseSubtext ?? "I didn't expect that from you!!";
+  const surpriseFollowUp = config.surpriseFollowUp ?? 'Okay. I have something for you.';
+  const surpriseCtaLabel = config.surpriseCtaLabel ?? 'Open it';
 
   const isCelebration = beat >= 2;
 
@@ -41,7 +61,7 @@ export const YesSurpriseScene: React.FC<YesSurpriseSceneProps> = ({ onOpenGift }
       animate={{ opacity: 1 }}
       exit={{ opacity: 0, y: -12 }}
       transition={{ duration: 0.4 }}
-      className="relative z-10 min-h-[100dvh] w-full flex flex-col items-center justify-center px-6 py-12"
+      className="relative z-10 min-h-[100dvh] w-full flex flex-col items-center justify-center px-6 py-16"
     >
       <div className="relative w-full max-w-lg mx-auto flex flex-col items-center text-center">
         {/* Character + gentle outward star & petal bloom */}
@@ -92,7 +112,7 @@ export const YesSurpriseScene: React.FC<YesSurpriseSceneProps> = ({ onOpenGift }
         </div>
 
         {/* Surprise reaction text */}
-        <div className="min-h-[104px] flex flex-col items-center justify-center">
+        <div className="min-h-[104px] w-full flex flex-col items-center justify-center">
           <AnimatePresence mode="wait">
             {!isCelebration ? (
               <motion.p
@@ -112,17 +132,27 @@ export const YesSurpriseScene: React.FC<YesSurpriseSceneProps> = ({ onOpenGift }
                 initial={{ opacity: 0, y: 12, scale: 0.96 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 transition={{ duration: 0.48, ease: [0.16, 1, 0.3, 1] }}
-                className="space-y-2.5"
+                className="space-y-2.5 w-full max-w-md"
               >
-                <h2
-                  className="text-4xl sm:text-5xl font-medium tracking-tight text-[#2E2925]"
+                <EditableText
+                  id="surprise-heading"
+                  as="h2"
+                  label="Surprise heading"
+                  value={surpriseHeading}
+                  maxLength={80}
+                  onChange={(next) => onPatchConfig?.({ surpriseHeading: next })}
+                  className="text-4xl sm:text-5xl font-medium tracking-tight text-[#2E2925] text-center"
                   style={{ fontFamily: 'var(--font-serif-story)' }}
-                >
-                  Really!!
-                </h2>
-                <p className="text-lg sm:text-xl text-[#5D534B]">
-                  I didn&apos;t expect that from you!!
-                </p>
+                />
+                <EditableText
+                  id="surprise-subtext"
+                  as="p"
+                  label="Reaction line"
+                  value={surpriseSubtext}
+                  maxLength={140}
+                  onChange={(next) => onPatchConfig?.({ surpriseSubtext: next })}
+                  className="text-lg sm:text-xl text-[#5D534B] text-center"
+                />
               </motion.div>
             )}
           </AnimatePresence>
@@ -133,24 +163,30 @@ export const YesSurpriseScene: React.FC<YesSurpriseSceneProps> = ({ onOpenGift }
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: beat >= 3 ? 1 : 0, y: beat >= 3 ? 0 : 12 }}
           transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
-          className={`mt-8 flex flex-col items-center gap-6 ${
+          className={`mt-8 w-full max-w-md flex flex-col items-center gap-6 ${
             beat >= 3 ? 'pointer-events-auto' : 'pointer-events-none'
           }`}
         >
-          <p className="text-base sm:text-lg text-[#6B6158]">
-            Okay. I have something for you.
-          </p>
+          <EditableText
+            id="surprise-followup"
+            as="p"
+            label="Follow-up note"
+            value={surpriseFollowUp}
+            maxLength={140}
+            onChange={(next) => onPatchConfig?.({ surpriseFollowUp: next })}
+            className="text-base sm:text-lg text-[#6B6158] text-center"
+          />
 
-          <motion.button
-            type="button"
-            onClick={onOpenGift}
-            whileHover={{ y: -2 }}
-            whileTap={{ scale: 0.97 }}
+          <EditableButton
+            id="surprise-cta"
+            label={surpriseCtaLabel}
+            fieldLabel="Button label"
+            onLabelChange={(next) => onPatchConfig?.({ surpriseCtaLabel: next })}
+            onAction={onOpenGift}
             className="inline-flex items-center justify-center gap-2.5 min-h-[50px] px-8 py-3 rounded-full bg-[#2E2925] text-[#FBF8F1] text-base font-medium shadow-sm hover:bg-[#413A34] transition-colors whitespace-nowrap shrink-0"
           >
-            <span>Open it</span>
             <ArrowRight className="w-4 h-4" aria-hidden="true" />
-          </motion.button>
+          </EditableButton>
         </motion.div>
       </div>
     </motion.section>

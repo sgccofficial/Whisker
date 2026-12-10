@@ -17,7 +17,7 @@ export class ErrorBoundary extends React.Component<
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return {
       hasError: true,
-      message: error?.message || 'Something went wrong while loading this gift.',
+      message: error?.message || 'Something went wrong while loading this Whisker experience.',
     };
   }
 

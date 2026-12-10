@@ -14,6 +14,8 @@ export interface ScrapbookPhoto {
   tape: TapeTone;
 }
 
+export type TextAlignment = 'left' | 'center' | 'right';
+
 export interface ExperienceConfig {
   friendLabel: string;
   envelopeLabel: string;
@@ -28,6 +30,23 @@ export interface ExperienceConfig {
   endingLines: string[];
   endingSignOff: string;
   photos: ScrapbookPhoto[];
+  // Optional direct in-place customizable copy, button labels & decorative properties
+  welcomeSubtitle?: string;
+  welcomeBody?: string;
+  welcomeCtaLabel?: string;
+  trustIntroLine?: string;
+  trustQuestion?: string;
+  trustYesLabel?: string;
+  trustNoLabel?: string;
+  surpriseHeading?: string;
+  surpriseSubtext?: string;
+  surpriseFollowUp?: string;
+  surpriseCtaLabel?: string;
+  envelopeCtaLabel?: string;
+  envelopeSealTone?: TapeTone;
+  envelopeSealSymbol?: string;
+  reflectionTapeTone?: TapeTone;
+  textAlignOverrides?: Record<string, TextAlignment>;
 }
 
 export interface NoReaction {
@@ -98,9 +117,9 @@ export function loadSavedExperience(): ExperienceConfig {
         Array.isArray(parsed.photos) && parsed.photos.length === DEFAULT_EXPERIENCE.photos.length
           ? parsed.photos.map((p, idx) => {
               const base = DEFAULT_EXPERIENCE.photos[idx];
-              const savedSrc = typeof p?.src === 'string' ? p.src : '';
-              const isStaleFilePath =
-                !savedSrc || savedSrc.startsWith('/src/assets/images/');
+              const hasSavedSrc = typeof p?.src === 'string';
+              const savedSrc = hasSavedSrc ? p.src : base.src;
+              const isStaleFilePath = savedSrc.startsWith('/src/assets/images/');
               return {
                 ...base,
                 ...p,

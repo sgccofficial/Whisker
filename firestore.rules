@@ -48,6 +48,7 @@ service cloud.firestore {
       return data is map
         && data.keys().hasAll([
           'ownerId',
+          'title',
           'friendLabel',
           'envelopeLabel',
           'openingLetter',
@@ -66,6 +67,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId',
+          'title',
           'friendLabel',
           'envelopeLabel',
           'openingLetter',
@@ -84,6 +86,7 @@ service cloud.firestore {
         ])
         && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
         && data.friendLabel is string && data.friendLabel.size() <= 120
         && data.envelopeLabel is string && data.envelopeLabel.size() <= 120
         && data.openingLetter is string && data.openingLetter.size() <= 2000
@@ -99,36 +102,35 @@ service cloud.firestore {
         && data.photos is list
         && data.photos.size() == 6
         && isValidPhoto(data.photos[0])
-        && isValidPhoto(data.photos[1])
-        && isValidPhoto(data.photos[2])
-        && isValidPhoto(data.photos[3])
-        && isValidPhoto(data.photos[4])
-        && isValidPhoto(data.photos[5])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     match /gifts/{giftId} {
-      // Recipients with the exact unique gift link can view read-only without signing in (zero PII stored)
+      // Anyone with the exact unique page ID can view read-only without signing in (zero PII stored)
       allow get: if isValidId(giftId);
 
-      // Creators may list only their own gifts (for future homepage)
+      // Verified creators may list only their own pages on the Whisker homepage
       allow list: if isVerifiedUser()
         && existing().ownerId == request.auth.uid;
 
-      // Only verified signed-in creators can create a unique gift linked to their UID
+      // Only verified signed-in creators can create a page linked to their UID
       allow create: if isVerifiedUser()
         && isValidId(giftId)
-        && isValidGift(incoming());
+        && isValidGift(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
 
-      // Only the verified owner can update mutable content fields on the same gift link
+      // Only the verified owner can update mutable content fields on their page
       allow update: if isVerifiedUser()
         && isValidId(giftId)
         && isValidGift(incoming())
         && existing().ownerId == request.auth.uid
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
           'friendLabel',
           'envelopeLabel',
           'openingLetter',
@@ -145,7 +147,7 @@ service cloud.firestore {
           'updatedAt'
         ]);
 
-      // Only the verified owner can delete their own gift
+      // Only the verified owner can delete their own page
       allow delete: if isVerifiedUser()
         && isValidId(giftId)
         && existing().ownerId == request.auth.uid;
