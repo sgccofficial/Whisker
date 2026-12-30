@@ -61,9 +61,9 @@ export const YesSurpriseScene: React.FC<YesSurpriseSceneProps> = ({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0, y: -12 }}
       transition={{ duration: 0.4 }}
-      className="relative z-10 min-h-[100dvh] w-full flex flex-col items-center justify-center px-6 py-16"
+      className="relative z-10 flex-1 w-full flex flex-col items-center px-6 py-8 sm:py-12"
     >
-      <div className="relative w-full max-w-lg mx-auto flex flex-col items-center text-center">
+      <div className="relative w-full max-w-lg mx-auto my-auto flex flex-col items-center text-center">
         {/* Character + gentle outward star & petal bloom */}
         <div className="relative flex items-center justify-center h-40 w-full mb-4">
           {isCelebration &&

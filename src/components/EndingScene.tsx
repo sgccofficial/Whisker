@@ -5,6 +5,7 @@ import { ExperienceConfig, TextAlignment } from '../data/experienceContent';
 import { PAGE_LIMITS } from '../services/pageService';
 import { MochiCharacter } from './Characters';
 import { EditableText } from './InlineEditable';
+import { WhiskerPageEnding } from './WhiskerPageEnding';
 
 interface EndingSceneProps {
   config: ExperienceConfig;
@@ -60,7 +61,7 @@ export const EndingScene: React.FC<EndingSceneProps> = ({
   return (
     <section
       aria-label="Closing message"
-      className="relative z-10 w-full max-w-2xl mx-auto px-6 pt-12 pb-24 sm:pt-20 sm:pb-28"
+      className="relative z-10 w-full max-w-2xl mx-auto px-6 pt-12 pb-0 sm:pt-20 sm:pb-0"
     >
       {/* Subtle hairline divider marking the calmer, quieter chapter */}
       <div className="w-16 h-px bg-[#2E2925]/15 mx-auto mb-16 sm:mb-20" aria-hidden="true" />
@@ -142,26 +143,7 @@ export const EndingScene: React.FC<EndingSceneProps> = ({
         </div>
       </div>
 
-      {/* Chunky, background-blended whisker. ending signature */}
-      <div className="mt-20 pt-12 border-t border-[#2E2925]/8 max-w-md mx-auto select-none">
-        <div
-          className="text-4xl sm:text-[2.85rem] font-extrabold leading-[1.08] tracking-[-0.03em] text-[#8E8479]/38"
-          style={{ fontFamily: 'var(--font-brand)' }}
-        >
-          <span className="inline-flex items-center gap-2.5 flex-wrap">
-            <span>Made with</span>
-            <svg
-              viewBox="0 0 24 24"
-              fill="currentColor"
-              className="w-8 h-8 sm:w-10 sm:h-10 text-[#C98686]/80 translate-y-[2px]"
-              aria-label="love"
-            >
-              <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
-            </svg>
-          </span>
-          <span className="block">by whisker.</span>
-        </div>
-      </div>
+      <WhiskerPageEnding className="mt-16 sm:mt-20" />
     </section>
   );
 };

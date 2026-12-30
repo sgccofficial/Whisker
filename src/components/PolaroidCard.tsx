@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion } from 'motion/react';
 import {
   Image as ImageIcon,
   Upload,
@@ -15,7 +15,12 @@ import {
 } from '../data/experienceContent';
 import { PAGE_LIMITS } from '../services/pageService';
 import { compressImageDataUrl } from '../utils/imageCompress';
-import { EditableText, TapeTonePicker, getToneMeta } from './InlineEditable';
+import {
+  EditableText,
+  FloatingEditorPopover,
+  TapeTonePicker,
+  getToneMeta,
+} from './InlineEditable';
 import { useInlineEditor } from './InlineEditorContext';
 
 const ASPECT_OPTIONS: Array<{ value: ScrapbookPhoto['aspect']; label: string }> = [
@@ -44,6 +49,7 @@ export const PolaroidCard: React.FC<PolaroidCardProps> = ({
   const { isEditMode, selectedId, selectElement, clearSelection } = useInlineEditor();
   const [imgError, setImgError] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cardAnchorRef = useRef<HTMLDivElement | null>(null);
 
   const photoControlId = `polaroid-photo-${photo.id}`;
   const isPhotoSelected = isEditMode && selectedId === photoControlId;
@@ -172,6 +178,7 @@ export const PolaroidCard: React.FC<PolaroidCardProps> = ({
   // Edit Mode: identical Polaroid appearance with direct in-place image, tape, caption & date controls
   return (
     <motion.div
+      ref={cardAnchorRef}
       data-inline-editable="true"
       initial={false}
       animate={{ rotate: isPhotoSelected ? 0 : photo.tilt }}
@@ -227,18 +234,9 @@ export const PolaroidCard: React.FC<PolaroidCardProps> = ({
         </>
       )}
 
-      {/* Contextual Floating Popover for Selected Photograph */}
-      <AnimatePresence>
-        {isPhotoSelected && (
-          <motion.div
-            data-inline-toolbar="true"
-            initial={{ opacity: 0, y: 8, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 4, scale: 0.97 }}
-            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-            onClick={(e) => e.stopPropagation()}
-            className="absolute bottom-full left-1/2 -translate-x-1/2 mb-4 z-50 w-[min(92vw,310px)] rounded-2xl bg-[#FFFDF8] border border-[#2E2925]/15 shadow-2xl p-3.5 space-y-3 text-left"
-          >
+      {/* Viewport-Safe Contextual Floating Popover for Selected Photograph */}
+      <FloatingEditorPopover anchorRef={cardAnchorRef} open={isPhotoSelected}>
+        <div className="w-[min(92vw,310px)] rounded-2xl bg-[#FFFDF8] border border-[#2E2925]/15 shadow-2xl p-3.5 space-y-3 text-left max-h-[70dvh] overflow-y-auto">
             {/* Image Actions: Replace / Remove / Restore */}
             <div className="flex flex-wrap items-center gap-1.5">
               <button
@@ -349,9 +347,8 @@ export const PolaroidCard: React.FC<PolaroidCardProps> = ({
                 <span>Done</span>
               </button>
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+        </div>
+      </FloatingEditorPopover>
 
       {/* Tappable Photo Frame */}
       <button

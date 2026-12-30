@@ -1,5 +1,5 @@
-import React from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import React, { useRef } from 'react';
+import { motion } from 'motion/react';
 import { Check } from 'lucide-react';
 import {
   ExperienceConfig,
@@ -15,7 +15,12 @@ import {
   HiddenMiniEnvelope,
   InteractiveTeacupDoodle,
 } from './InteractiveObjects';
-import { EditableText, TapeTonePicker, getToneMeta } from './InlineEditable';
+import {
+  EditableText,
+  FloatingEditorPopover,
+  TapeTonePicker,
+  getToneMeta,
+} from './InlineEditable';
 import { useInlineEditor } from './InlineEditorContext';
 
 interface ScrapbookCardProps {
@@ -43,6 +48,7 @@ export const ScrapbookCard: React.FC<ScrapbookCardProps> = ({
   ] = config.photos;
 
   const reflectionTapeTone: TapeTone = config.reflectionTapeTone ?? 'sage';
+  const reflectionTapeAnchorRef = useRef<HTMLDivElement | null>(null);
   const reflectionTapeColor = getToneMeta(reflectionTapeTone).tapeRgba;
   const isReflectionTapeSelected = isEditMode && selectedId === 'reflection-washi-tape';
 
@@ -85,7 +91,7 @@ export const ScrapbookCard: React.FC<ScrapbookCardProps> = ({
   };
 
   return (
-    <div id="scrapbook-start" className="relative z-10 w-full max-w-5xl mx-auto px-5 sm:px-8 pt-6 pb-16 space-y-24 sm:space-y-32">
+    <div id="scrapbook-start" className="relative z-10 w-full max-w-5xl mx-auto px-5 sm:px-8 pt-6 pb-16 space-y-24 sm:space-y-32 scroll-mt-28 sm:scroll-mt-32">
       {/* Spread 1: Scattered Polaroid Memories */}
       <section aria-label="First memories" className="relative">
         <motion.div
@@ -186,7 +192,11 @@ export const ScrapbookCard: React.FC<ScrapbookCardProps> = ({
             className="lg:col-span-7 paper-card rounded-2xl px-7 py-9 sm:px-11 sm:py-11 relative"
           >
             {/* Customizable decorative washi tape on reflection card */}
-            <div data-inline-editable="true" className="absolute -top-3 left-10 z-20">
+            <div
+              ref={reflectionTapeAnchorRef}
+              data-inline-editable="true"
+              className="absolute -top-3 left-10 z-20"
+            >
               {isEditMode ? (
                 <button
                   type="button"
@@ -208,35 +218,28 @@ export const ScrapbookCard: React.FC<ScrapbookCardProps> = ({
                 />
               )}
 
-              <AnimatePresence>
-                {isReflectionTapeSelected && (
-                  <motion.div
-                    data-inline-toolbar="true"
-                    initial={{ opacity: 0, y: 6, scale: 0.96 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 4, scale: 0.96 }}
-                    transition={{ duration: 0.16 }}
-                    onClick={(e) => e.stopPropagation()}
-                    className="absolute bottom-full left-0 mb-3 z-50 w-56 rounded-2xl bg-[#FFFDF8] border border-[#2E2925]/15 shadow-xl p-3 space-y-2.5"
-                  >
-                    <TapeTonePicker
-                      label="Tape color"
-                      value={reflectionTapeTone}
-                      onChange={(tone) => onPatchConfig?.({ reflectionTapeTone: tone })}
-                    />
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={clearSelection}
-                        className="inline-flex items-center gap-1 min-h-[30px] px-2.5 rounded-full bg-[#2E2925] text-[#FFFDF8] text-xs font-medium"
-                      >
-                        <Check className="w-3 h-3" aria-hidden="true" />
-                        <span>Done</span>
-                      </button>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+              <FloatingEditorPopover
+                anchorRef={reflectionTapeAnchorRef}
+                open={isReflectionTapeSelected}
+              >
+                <div className="w-56 max-w-[calc(100vw-24px)] rounded-2xl bg-[#FFFDF8] border border-[#2E2925]/15 shadow-xl p-3 space-y-2.5">
+                  <TapeTonePicker
+                    label="Tape color"
+                    value={reflectionTapeTone}
+                    onChange={(tone) => onPatchConfig?.({ reflectionTapeTone: tone })}
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={clearSelection}
+                      className="inline-flex items-center gap-1 min-h-[30px] px-2.5 rounded-full bg-[#2E2925] text-[#FFFDF8] text-xs font-medium"
+                    >
+                      <Check className="w-3 h-3" aria-hidden="true" />
+                      <span>Done</span>
+                    </button>
+                  </div>
+                </div>
+              </FloatingEditorPopover>
             </div>
 
             <EditableText

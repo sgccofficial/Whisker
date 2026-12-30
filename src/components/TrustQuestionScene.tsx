@@ -80,9 +80,9 @@ export const TrustQuestionScene: React.FC<TrustQuestionSceneProps> = ({
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.98 }}
       transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-      className="relative z-10 min-h-[100dvh] w-full flex flex-col items-center justify-center px-6 py-16"
+      className="relative z-10 flex-1 w-full flex flex-col items-center px-6 py-8 sm:py-12"
     >
-      <div className="w-full max-w-xl mx-auto flex flex-col items-center text-center">
+      <div className="w-full max-w-xl mx-auto my-auto flex flex-col items-center text-center">
         {/* Mochi's stage — shifts playfully with each No */}
         <div className="relative h-36 w-full flex items-center justify-center mb-4">
           <motion.div

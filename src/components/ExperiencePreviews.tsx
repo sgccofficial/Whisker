@@ -375,6 +375,94 @@ export const OccasionEmblem: React.FC<{ occasion: OccasionId }> = ({ occasion })
   }
 };
 
+const OCCASION_VIGNETTE_ACCENTS: Record<
+  OccasionId,
+  { tape: string; dot: string; tilt: string; backCard: string }
+> = {
+  friendship: {
+    tape: 'rgba(217, 155, 155, 0.52)',
+    dot: '#D99B9B',
+    tilt: '-rotate-2',
+    backCard: '#F3E5DE',
+  },
+  birthday: {
+    tape: 'rgba(234, 197, 175, 0.62)',
+    dot: '#EAC58A',
+    tilt: 'rotate-2',
+    backCard: '#F4E5D2',
+  },
+  love: {
+    tape: 'rgba(217, 155, 155, 0.55)',
+    dot: '#D18B8B',
+    tilt: '-rotate-1',
+    backCard: '#F2DCDB',
+  },
+  anniversary: {
+    tape: 'rgba(201, 191, 220, 0.62)',
+    dot: '#B5A6D1',
+    tilt: 'rotate-1',
+    backCard: '#E5DEF2',
+  },
+  'just-because': {
+    tape: 'rgba(168, 188, 165, 0.58)',
+    dot: '#A8BCA5',
+    tilt: '-rotate-2',
+    backCard: '#DFEAE0',
+  },
+  'long-distance': {
+    tape: 'rgba(184, 204, 224, 0.62)',
+    dot: '#98B4D2',
+    tilt: 'rotate-2',
+    backCard: '#DCE7F3',
+  },
+};
+
+/**
+ * Handcrafted scrapbook-style visual vignette for each of the 6 occasion cards,
+ * matching FormatIllustration's exact h-28 panel geometry and paper-craft feel.
+ */
+export const OccasionIllustration: React.FC<{ occasion: OccasionId }> = ({ occasion }) => {
+  const accent = OCCASION_VIGNETTE_ACCENTS[occasion];
+  return (
+    <div className="relative w-full h-28 flex items-center justify-center overflow-hidden">
+      <div className="relative flex items-center justify-center">
+        {/* Soft offset backing paper slip */}
+        <div
+          aria-hidden="true"
+          className="absolute w-24 h-18 rounded-xl border border-[#3A322C]/12 rotate-6 translate-x-2 translate-y-1"
+          style={{ backgroundColor: accent.backCard }}
+        />
+
+        {/* Crisp cream keepsake card framing the occasion emblem */}
+        <div
+          className={`relative z-10 w-26 h-19 rounded-xl bg-[#FFFDF8] border border-[#3A322C]/15 shadow-xs flex items-center justify-center ${accent.tilt}`}
+        >
+          <span
+            aria-hidden="true"
+            className="washi-tape absolute -top-2 left-1/2 -translate-x-1/2 w-10 h-3 rounded-[2px]"
+            style={{ backgroundColor: accent.tape }}
+          />
+          <div className="scale-110 flex items-center justify-center">
+            <OccasionEmblem occasion={occasion} />
+          </div>
+        </div>
+      </div>
+
+      {/* Subtle corner craft dots matching FormatIllustration's light accents */}
+      <span
+        aria-hidden="true"
+        className="absolute right-7 bottom-4 w-2 h-2 rounded-full opacity-75"
+        style={{ backgroundColor: accent.dot }}
+      />
+      <span
+        aria-hidden="true"
+        className="absolute left-7 top-4 w-1.5 h-1.5 rounded-full opacity-55"
+        style={{ backgroundColor: accent.dot }}
+      />
+    </div>
+  );
+};
+
 /**
  * Distinct tactile scrapbook/paper miniature preview for each of the 12 templates.
  */
@@ -427,6 +515,86 @@ export const TemplatePreview: React.FC<{
         </div>
       )}
 
+      {template.previewKind === 'birthday-card' && (
+        <div className="relative w-44 rounded-xl bg-[#FFFDF8] border border-[#3A322C]/15 polaroid-shadow p-4 flex flex-col items-center text-center -rotate-1">
+          <span
+            className="washi-tape absolute -top-2.5 left-1/2 -translate-x-1/2 w-12 h-3.5 rounded-[2px]"
+            style={{ backgroundColor: surface.tape }}
+            aria-hidden="true"
+          />
+          <svg viewBox="0 0 64 56" fill="none" className="w-12 h-11" aria-hidden="true">
+            <rect x="14" y="30" width="36" height="20" rx="5" fill="#F8EFE6" stroke="#3A322C" strokeWidth="1.5" />
+            <path d="M14 38 C22 43, 28 34, 36 38 C42 42, 46 37, 50 38" stroke="#A96E4B" strokeWidth="1.6" />
+            <rect x="29" y="16" width="6" height="14" rx="2" fill="#F0DEC9" stroke="#3A322C" strokeWidth="1.3" />
+            <path d="M32 6 C36 11, 35 15, 32 16 C29 15, 28 11, 32 6 Z" fill="#F3C16E" stroke="#3A322C" strokeWidth="1.2" />
+          </svg>
+          <p className="mt-1 text-lg text-[#A96E4B]" style={{ fontFamily: 'var(--font-handwritten)' }}>
+            make a wish
+          </p>
+        </div>
+      )}
+
+      {template.previewKind === 'appreciation-card' && (
+        <div className="relative w-44 rounded-xl bg-[#FFFDF8] border border-[#3A322C]/15 polaroid-shadow p-3.5 rotate-1 space-y-2">
+          <p className="text-lg leading-none text-[#5F7C5D]" style={{ fontFamily: 'var(--font-handwritten)' }}>
+            thank you for...
+          </p>
+          <div className="space-y-1.5 text-[11px] text-[#5C534B]">
+            <div className="rounded-md bg-[#EBF2EA] px-2.5 py-1">Listening so gently</div>
+            <div className="rounded-md bg-[#EBF2EA]/60 px-2.5 py-1">Always showing up</div>
+          </div>
+        </div>
+      )}
+
+      {template.previewKind === 'anniversary-card' && (
+        <div className="relative w-44 rounded-xl bg-[#FFFDF8] border border-[#3A322C]/15 polaroid-shadow p-4 text-center -rotate-2">
+          <span
+            className="washi-tape absolute -top-2.5 left-1/2 -translate-x-1/2 w-12 h-3.5 rounded-[2px]"
+            style={{ backgroundColor: surface.tape }}
+            aria-hidden="true"
+          />
+          <p className="text-[10px] uppercase tracking-[0.12em] text-[#7A6B9E]">Chapter by chapter</p>
+          <p className="mt-1.5 text-2xl font-medium text-[#2E2925] tabular-nums" style={{ fontFamily: 'var(--font-serif-story)' }}>
+            365+
+          </p>
+          <p className="text-[11px] text-[#7B7167]">days & counting</p>
+        </div>
+      )}
+
+      {template.previewKind === 'just-because-card' && (
+        <div className="relative w-44 rounded-xl bg-[#FFFDF8] border border-[#3A322C]/15 polaroid-shadow p-4 rotate-1 text-center">
+          <p className="text-lg text-[#B56E6E]" style={{ fontFamily: 'var(--font-handwritten)' }}>
+            pocket reminder
+          </p>
+          <div className="mt-2 rounded-lg border border-dashed border-[#D99B9B] px-3 py-2 text-[11px] text-[#5C534B]">
+            Just thinking of you today ♡
+          </div>
+        </div>
+      )}
+
+      {template.previewKind === 'long-distance-friendship-card' && (
+        <div className="relative w-46 rounded-xl bg-[#FFFDF8] border border-[#3A322C]/15 polaroid-shadow p-4 -rotate-1">
+          <div className="flex items-center justify-between text-[11px] font-medium text-[#567596]">
+            <span>City A</span>
+            <span className="tracking-widest">- - ✈ - -</span>
+            <span>City B</span>
+          </div>
+          <p className="mt-3 text-center text-sm text-[#2E2925]" style={{ fontFamily: 'var(--font-serif-story)' }}>
+            Same sky, different clocks
+          </p>
+        </div>
+      )}
+
+      {template.previewKind === 'personalised-friendship-card' && (
+        <div className="relative w-44 rounded-xl bg-[#FFFDF8] border border-[#3A322C]/15 polaroid-shadow p-4 text-center rotate-2">
+          <p className="text-[10px] uppercase tracking-[0.12em] text-[#A96E4B]">Dedicated to</p>
+          <p className="mt-1 text-xl text-[#2E2925]" style={{ fontFamily: 'var(--font-handwritten)' }}>
+            your nickname ♡
+          </p>
+          <p className="mt-1 text-[10px] text-[#7B7167]">inside jokes inside</p>
+        </div>
+      )}
+
       {template.previewKind === 'best-friend-questions' && (
         <div className="relative flex items-center justify-center w-full h-full">
           <div className="absolute w-32 h-36 rounded-xl bg-[#E4DCF2] border border-[#3A322C]/14 -rotate-[9deg] -translate-x-7 translate-y-1" />
@@ -448,7 +616,7 @@ export const TemplatePreview: React.FC<{
               className="text-sm text-[#7A6B9E]"
               style={{ fontFamily: 'var(--font-handwritten)' }}
             >
-              10 starter cards
+              24 starter cards
             </span>
           </div>
         </div>

@@ -20,6 +20,7 @@ import {
   WhiskerPageRecord,
   buildShareablePageUrl,
 } from '../services/pageService';
+import { WhiskerPageEnding } from './WhiskerPageEnding';
 
 interface HomePageProps {
   pages: WhiskerPageRecord[];
@@ -571,16 +572,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         </section>
       </main>
 
-      {/* Quiet editorial footer */}
-      <footer className="max-w-6xl w-full mx-auto px-5 sm:px-8 py-10 border-t border-[#2E2925]/8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-sm text-[#8C8278]">
-        <span
-          className="font-semibold text-[#5C534B] tracking-[-0.02em]"
-          style={{ fontFamily: 'var(--font-brand)' }}
-        >
-          whisker.
-        </span>
-        <span>Thoughtful interactive experiences, made to keep.</span>
-      </footer>
+      <WhiskerPageEnding className="max-w-6xl mx-auto px-5 sm:px-8 mt-4 sm:mt-6" />
 
       {/* Create New Page Modal */}
       <AnimatePresence>

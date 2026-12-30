@@ -54,9 +54,9 @@ export const WelcomeScene: React.FC<WelcomeSceneProps> = ({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0, y: -14 }}
       transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-      className="relative z-10 min-h-[100dvh] w-full flex flex-col items-center justify-center px-6 py-16"
+      className="relative z-10 flex-1 w-full flex flex-col items-center px-6 py-8 sm:py-12"
     >
-      <div className="w-full max-w-lg mx-auto flex flex-col items-center text-center">
+      <div className="w-full max-w-lg mx-auto my-auto flex flex-col items-center text-center">
         {/* Mochi gently greets */}
         <motion.div
           initial={{ opacity: 0, y: 12 }}
@@ -153,7 +153,7 @@ export const WelcomeScene: React.FC<WelcomeSceneProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 0.7 }}
           transition={{ duration: 0.8, delay: isEditMode ? 0 : 1.9 }}
-          className="mt-14 text-sm text-[#8C8278]"
+          className="mt-10 text-sm text-[#8C8278]"
           style={{ fontFamily: 'var(--font-handwritten)', fontSize: '1.1rem' }}
         >
           (psst — you can tap the little stars floating around)

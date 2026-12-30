@@ -1,6 +1,7 @@
 import defaultExperienceData from './defaultExperience.json';
+import type { TapeTone } from './palettes';
 
-export type TapeTone = 'rose' | 'sage' | 'lavender' | 'peach' | 'blue';
+export type { TapeTone };
 
 export interface ScrapbookPhoto {
   id: string;

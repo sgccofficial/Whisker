@@ -20,15 +20,21 @@ const InlineEditorContext = createContext<InlineEditorContextValue>({
 
 interface InlineEditorProviderProps {
   mode: EditorMode;
+  onSelectionChange?: (selectedId: string | null) => void;
   children: React.ReactNode;
 }
 
 export const InlineEditorProvider: React.FC<InlineEditorProviderProps> = ({
   mode,
+  onSelectionChange,
   children,
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const isEditMode = mode === 'edit';
+
+  useEffect(() => {
+    onSelectionChange?.(selectedId);
+  }, [selectedId, onSelectionChange]);
 
   // Always dismiss any active selection when leaving Edit mode
   useEffect(() => {

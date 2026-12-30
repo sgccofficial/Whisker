@@ -10,7 +10,7 @@ import {
   setDoc,
   updateDoc,
   where,
-} from 'firebase/firestore/lite';
+} from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { DEFAULT_EXPERIENCE, ExperienceConfig } from '../data/experienceContent';
 import { compressImageDataUrl } from '../utils/imageCompress';

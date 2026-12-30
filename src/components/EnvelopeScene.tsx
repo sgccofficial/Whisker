@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ArrowDown, Check, MailOpen, Mail } from 'lucide-react';
 import { ExperienceConfig, TapeTone, TextAlignment } from '../data/experienceContent';
@@ -7,6 +7,7 @@ import { MochiCharacter, PipCharacter } from './Characters';
 import {
   EditableButton,
   EditableText,
+  FloatingEditorPopover,
   TapeTonePicker,
   getToneMeta,
 } from './InlineEditable';
@@ -43,6 +44,8 @@ export const EnvelopeScene: React.FC<EnvelopeSceneProps> = ({
 
   const isSealSelected = isEditMode && selectedId === 'envelope-seal';
   const isLetterTapeSelected = isEditMode && selectedId === 'letter-washi-tape';
+  const sealAnchorRef = useRef<HTMLDivElement | null>(null);
+  const letterTapeAnchorRef = useRef<HTMLDivElement | null>(null);
 
   const setAlignment = (key: string, align: TextAlignment) => {
     onPatchConfig?.({
@@ -84,8 +87,18 @@ export const EnvelopeScene: React.FC<EnvelopeSceneProps> = ({
   };
 
   return (
-    <section className="relative z-10 min-h-[92dvh] w-full flex flex-col items-center justify-center px-6 py-16">
-      <div className="w-full max-w-2xl mx-auto flex flex-col items-center">
+    <section
+      className={
+        isScrapbookRevealed
+          ? 'relative z-10 w-full flex flex-col items-center px-6 pt-8 pb-6 sm:pt-12 sm:pb-8'
+          : 'relative z-10 flex-1 w-full flex flex-col items-center px-6 py-8 sm:py-12'
+      }
+    >
+      <div
+        className={`w-full max-w-2xl mx-auto flex flex-col items-center ${
+          isScrapbookRevealed ? '' : 'my-auto'
+        }`}
+      >
         <AnimatePresence mode="wait">
           {!opened ? (
             <motion.div
@@ -153,7 +166,11 @@ export const EnvelopeScene: React.FC<EnvelopeSceneProps> = ({
                   </svg>
 
                   {/* Decorative wax seal — customizable in Edit mode */}
-                  <div data-inline-editable="true" className="relative z-20 mt-2 mb-3">
+                  <div
+                    ref={sealAnchorRef}
+                    data-inline-editable="true"
+                    className="relative z-20 mt-2 mb-3"
+                  >
                     {isEditMode ? (
                       <button
                         type="button"
@@ -186,62 +203,52 @@ export const EnvelopeScene: React.FC<EnvelopeSceneProps> = ({
                       </div>
                     )}
 
-                    {/* Contextual popover for wax seal decorative customization */}
-                    <AnimatePresence>
-                      {isSealSelected && (
-                        <motion.div
-                          data-inline-toolbar="true"
-                          initial={{ opacity: 0, y: 8, scale: 0.96 }}
-                          animate={{ opacity: 1, y: 0, scale: 1 }}
-                          exit={{ opacity: 0, y: 4, scale: 0.96 }}
-                          transition={{ duration: 0.16 }}
-                          onClick={(e) => e.stopPropagation()}
-                          className="absolute bottom-full left-1/2 -translate-x-1/2 mb-3 z-50 w-60 rounded-2xl bg-[#FFFDF8] border border-[#2E2925]/15 shadow-xl p-3.5 space-y-3 text-left"
-                        >
-                          <TapeTonePicker
-                            label="Seal color"
-                            value={sealTone}
-                            onChange={(tone) => onPatchConfig?.({ envelopeSealTone: tone })}
-                          />
+                    {/* Viewport-safe contextual popover for wax seal customization */}
+                    <FloatingEditorPopover anchorRef={sealAnchorRef} open={isSealSelected}>
+                      <div className="w-60 max-w-[calc(100vw-24px)] rounded-2xl bg-[#FFFDF8] border border-[#2E2925]/15 shadow-xl p-3.5 space-y-3 text-left">
+                        <TapeTonePicker
+                          label="Seal color"
+                          value={sealTone}
+                          onChange={(tone) => onPatchConfig?.({ envelopeSealTone: tone })}
+                        />
 
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-medium text-[#7B7167]">Stamp</span>
-                            <div className="flex items-center gap-1.5">
-                              {SEAL_SYMBOLS.map((sym) => {
-                                const active = sealSymbol === sym;
-                                return (
-                                  <button
-                                    key={sym}
-                                    type="button"
-                                    onClick={() => onPatchConfig?.({ envelopeSealSymbol: sym })}
-                                    aria-label={`Set seal stamp to ${sym}`}
-                                    aria-pressed={active}
-                                    className={`w-7 h-7 rounded-full text-sm flex items-center justify-center border transition-colors ${
-                                      active
-                                        ? 'bg-[#2E2925] text-[#FFFDF8] border-[#2E2925]'
-                                        : 'bg-[#FBF8F1] text-[#2E2925] border-[#2E2925]/15 hover:bg-[#EFE9DD]'
-                                    }`}
-                                  >
-                                    {sym}
-                                  </button>
-                                );
-                              })}
-                            </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium text-[#7B7167]">Stamp</span>
+                          <div className="flex items-center gap-1.5">
+                            {SEAL_SYMBOLS.map((sym) => {
+                              const active = sealSymbol === sym;
+                              return (
+                                <button
+                                  key={sym}
+                                  type="button"
+                                  onClick={() => onPatchConfig?.({ envelopeSealSymbol: sym })}
+                                  aria-label={`Set seal stamp to ${sym}`}
+                                  aria-pressed={active}
+                                  className={`w-7 h-7 rounded-full text-sm flex items-center justify-center border transition-colors ${
+                                    active
+                                      ? 'bg-[#2E2925] text-[#FFFDF8] border-[#2E2925]'
+                                      : 'bg-[#FBF8F1] text-[#2E2925] border-[#2E2925]/15 hover:bg-[#EFE9DD]'
+                                  }`}
+                                >
+                                  {sym}
+                                </button>
+                              );
+                            })}
                           </div>
+                        </div>
 
-                          <div className="flex justify-end pt-0.5">
-                            <button
-                              type="button"
-                              onClick={clearSelection}
-                              className="inline-flex items-center gap-1 min-h-[32px] px-3 rounded-full bg-[#2E2925] text-[#FFFDF8] text-xs font-medium hover:bg-[#413A34] transition-colors"
-                            >
-                              <Check className="w-3 h-3" aria-hidden="true" />
-                              <span>Done</span>
-                            </button>
-                          </div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
+                        <div className="flex justify-end pt-0.5">
+                          <button
+                            type="button"
+                            onClick={clearSelection}
+                            className="inline-flex items-center gap-1 min-h-[32px] px-3 rounded-full bg-[#2E2925] text-[#FFFDF8] text-xs font-medium hover:bg-[#413A34] transition-colors"
+                          >
+                            <Check className="w-3 h-3" aria-hidden="true" />
+                            <span>Done</span>
+                          </button>
+                        </div>
+                      </div>
+                    </FloatingEditorPopover>
                   </div>
 
                   {/* Handwritten envelope label — directly editable inline */}
@@ -299,7 +306,11 @@ export const EnvelopeScene: React.FC<EnvelopeSceneProps> = ({
               {/* Unfolded cream letter card with subtle paper crease */}
               <div className="relative paper-card rounded-2xl px-7 py-10 sm:px-12 sm:py-12">
                 {/* Decorative pastel tape at top center — customizable in Edit mode */}
-                <div data-inline-editable="true" className="absolute -top-3 left-1/2 -translate-x-1/2 z-20">
+                <div
+                  ref={letterTapeAnchorRef}
+                  data-inline-editable="true"
+                  className="absolute -top-3 left-1/2 -translate-x-1/2 z-20"
+                >
                   {isEditMode ? (
                     <button
                       type="button"
@@ -321,35 +332,28 @@ export const EnvelopeScene: React.FC<EnvelopeSceneProps> = ({
                     />
                   )}
 
-                  <AnimatePresence>
-                    {isLetterTapeSelected && (
-                      <motion.div
-                        data-inline-toolbar="true"
-                        initial={{ opacity: 0, y: 6, scale: 0.96 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: 4, scale: 0.96 }}
-                        transition={{ duration: 0.16 }}
-                        onClick={(e) => e.stopPropagation()}
-                        className="absolute bottom-full left-1/2 -translate-x-1/2 mb-3 z-50 w-56 rounded-2xl bg-[#FFFDF8] border border-[#2E2925]/15 shadow-xl p-3 space-y-2.5"
-                      >
-                        <TapeTonePicker
-                          label="Tape color"
-                          value={sealTone}
-                          onChange={(tone) => onPatchConfig?.({ envelopeSealTone: tone })}
-                        />
-                        <div className="flex justify-end">
-                          <button
-                            type="button"
-                            onClick={clearSelection}
-                            className="inline-flex items-center gap-1 min-h-[30px] px-2.5 rounded-full bg-[#2E2925] text-[#FFFDF8] text-xs font-medium"
-                          >
-                            <Check className="w-3 h-3" aria-hidden="true" />
-                            <span>Done</span>
-                          </button>
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
+                  <FloatingEditorPopover
+                    anchorRef={letterTapeAnchorRef}
+                    open={isLetterTapeSelected}
+                  >
+                    <div className="w-56 max-w-[calc(100vw-24px)] rounded-2xl bg-[#FFFDF8] border border-[#2E2925]/15 shadow-xl p-3 space-y-2.5">
+                      <TapeTonePicker
+                        label="Tape color"
+                        value={sealTone}
+                        onChange={(tone) => onPatchConfig?.({ envelopeSealTone: tone })}
+                      />
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={clearSelection}
+                          className="inline-flex items-center gap-1 min-h-[30px] px-2.5 rounded-full bg-[#2E2925] text-[#FFFDF8] text-xs font-medium"
+                        >
+                          <Check className="w-3 h-3" aria-hidden="true" />
+                          <span>Done</span>
+                        </button>
+                      </div>
+                    </div>
+                  </FloatingEditorPopover>
                 </div>
 
                 {/* In Edit mode: quiet corner toggle to fold back and customize envelope exterior */}

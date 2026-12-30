@@ -46,6 +46,33 @@
   }
 }
 
+/* Hide visible scrollbar tracks and thumbs cross-browser while preserving native scrolling */
+html,
+body,
+* {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar,
+*::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+  background: transparent;
+}
+
+html::-webkit-scrollbar-track,
+body::-webkit-scrollbar-track,
+*::-webkit-scrollbar-track,
+html::-webkit-scrollbar-thumb,
+body::-webkit-scrollbar-thumb,
+*::-webkit-scrollbar-thumb {
+  display: none;
+  background: transparent;
+}
+
 /* Subtle warm paper grain overlay — compositor friendly, zero interaction capture */
 .paper-grain {
   background-image: radial-gradient(rgba(70, 56, 42, 0.032) 1px, transparent 0);

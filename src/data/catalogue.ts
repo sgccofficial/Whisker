@@ -44,6 +44,12 @@ export interface ExperienceTemplate {
   featured?: boolean;
   previewKind:
     | 'best-friend-card'
+    | 'birthday-card'
+    | 'appreciation-card'
+    | 'anniversary-card'
+    | 'just-because-card'
+    | 'long-distance-friendship-card'
+    | 'personalised-friendship-card'
     | 'best-friend-questions'
     | 'this-or-that'
     | 'who-is-more-likely'
@@ -56,12 +62,16 @@ export interface ExperienceTemplate {
     | 'reasons-special'
     | 'mystery-gift-box';
   accentTone: 'rose' | 'lavender' | 'sage' | 'peach' | 'blue';
-  runtimeTarget?: {
-    kind: 'best-friend-card';
-  } | {
-    kind: 'deck';
-    deckId: string;
-  };
+  runtimeTarget?:
+    | { kind: 'best-friend-card' }
+    | { kind: 'occasion-card'; cardId: string }
+    | { kind: 'deck'; deckId: string }
+    | { kind: 'quiz'; quizId: string }
+    | { kind: 'open-when' }
+    | { kind: 'letter-for-you' }
+    | { kind: 'scrapbook' }
+    | { kind: 'reasons' }
+    | { kind: 'gift-box' };
 }
 
 export const FORMAT_CATEGORIES: FormatCategory[] = [
@@ -178,6 +188,102 @@ export const EXPERIENCE_TEMPLATES: ExperienceTemplate[] = [
       kind: 'best-friend-card',
     },
   },
+  {
+    id: 'birthday-card',
+    name: 'Birthday Card',
+    shortDescription:
+      'Tap to blow out the birthday candle, reveal a heartfelt wish, and unfold birthday notes.',
+    format: 'cards',
+    occasions: ['birthday', 'friendship', 'love'],
+    primaryOccasionLabel: 'Birthday · Friendship',
+    availability: 'available',
+    previewKind: 'birthday-card',
+    accentTone: 'peach',
+    runtimeTarget: {
+      kind: 'occasion-card',
+      cardId: 'birthday-card',
+    },
+  },
+  {
+    id: 'appreciation-card',
+    name: 'Appreciation Card',
+    shortDescription:
+      'Gratitude stamps you tap to unfold, paired with specific thank-you notes for the quiet things.',
+    format: 'cards',
+    occasions: ['friendship', 'just-because', 'love'],
+    primaryOccasionLabel: 'Friendship · Just Because',
+    availability: 'available',
+    previewKind: 'appreciation-card',
+    accentTone: 'sage',
+    runtimeTarget: {
+      kind: 'occasion-card',
+      cardId: 'appreciation-card',
+    },
+  },
+  {
+    id: 'anniversary-card',
+    name: 'Anniversary Card',
+    shortDescription:
+      'A live day counter since your beginning with unfoldable chapter milestones and a keepsake note.',
+    format: 'cards',
+    occasions: ['anniversary', 'love', 'friendship'],
+    primaryOccasionLabel: 'Anniversary · Love',
+    availability: 'available',
+    previewKind: 'anniversary-card',
+    accentTone: 'lavender',
+    runtimeTarget: {
+      kind: 'occasion-card',
+      cardId: 'anniversary-card',
+    },
+  },
+  {
+    id: 'just-because-card',
+    name: 'Just Because Card',
+    shortDescription:
+      'A soft mid-week check-in card with a mood picker and a tucked pocket note to reveal.',
+    format: 'cards',
+    occasions: ['just-because', 'friendship', 'love'],
+    primaryOccasionLabel: 'Just Because · Friendship',
+    availability: 'available',
+    previewKind: 'just-because-card',
+    accentTone: 'rose',
+    runtimeTarget: {
+      kind: 'occasion-card',
+      cardId: 'just-because-card',
+    },
+  },
+  {
+    id: 'long-distance-friendship-card',
+    name: 'Long-Distance Friendship Card',
+    shortDescription:
+      'A two-city postcard across time zones with a reunion checklist to tick off together.',
+    format: 'cards',
+    occasions: ['long-distance', 'friendship'],
+    primaryOccasionLabel: 'Long Distance · Friendship',
+    availability: 'available',
+    previewKind: 'long-distance-friendship-card',
+    accentTone: 'blue',
+    runtimeTarget: {
+      kind: 'occasion-card',
+      cardId: 'long-distance-friendship-card',
+    },
+  },
+  {
+    id: 'personalised-friendship-card',
+    name: 'Personalised Friendship Card',
+    shortDescription:
+      'Custom nickname dedication with unfoldable inside-joke tags made unmistakably for your duo.',
+    format: 'cards',
+    occasions: ['friendship', 'birthday', 'just-because'],
+    primaryOccasionLabel: 'Friendship · Birthday',
+    availability: 'available',
+    previewKind: 'personalised-friendship-card',
+    accentTone: 'peach',
+    runtimeTarget: {
+      kind: 'occasion-card',
+      cardId: 'personalised-friendship-card',
+    },
+  },
 
   // DECKS
   {
@@ -205,9 +311,13 @@ export const EXPERIENCE_TEMPLATES: ExperienceTemplate[] = [
     format: 'decks',
     occasions: ['friendship', 'love', 'just-because'],
     primaryOccasionLabel: 'Friendship · Love',
-    availability: 'coming-soon',
+    availability: 'available',
     previewKind: 'this-or-that',
     accentTone: 'peach',
+    runtimeTarget: {
+      kind: 'deck',
+      deckId: 'this-or-that',
+    },
   },
   {
     id: 'who-is-more-likely-to',
@@ -217,9 +327,13 @@ export const EXPERIENCE_TEMPLATES: ExperienceTemplate[] = [
     format: 'decks',
     occasions: ['friendship', 'birthday', 'just-because'],
     primaryOccasionLabel: 'Friendship · Birthday',
-    availability: 'coming-soon',
+    availability: 'available',
     previewKind: 'who-is-more-likely',
     accentTone: 'sage',
+    runtimeTarget: {
+      kind: 'deck',
+      deckId: 'who-is-more-likely-to',
+    },
   },
   {
     id: 'friendship-challenges',
@@ -229,9 +343,13 @@ export const EXPERIENCE_TEMPLATES: ExperienceTemplate[] = [
     format: 'decks',
     occasions: ['friendship', 'long-distance', 'just-because'],
     primaryOccasionLabel: 'Friendship · Long Distance',
-    availability: 'coming-soon',
+    availability: 'available',
     previewKind: 'friendship-challenges',
     accentTone: 'blue',
+    runtimeTarget: {
+      kind: 'deck',
+      deckId: 'friendship-challenges',
+    },
   },
 
   // QUIZZES
@@ -243,9 +361,13 @@ export const EXPERIENCE_TEMPLATES: ExperienceTemplate[] = [
     format: 'quizzes',
     occasions: ['friendship', 'love', 'anniversary'],
     primaryOccasionLabel: 'Friendship · Love',
-    availability: 'coming-soon',
+    availability: 'available',
     previewKind: 'how-well-know-me',
     accentTone: 'sage',
+    runtimeTarget: {
+      kind: 'quiz',
+      quizId: 'how-well-do-you-know-me',
+    },
   },
   {
     id: 'best-friend-trivia',
@@ -255,9 +377,13 @@ export const EXPERIENCE_TEMPLATES: ExperienceTemplate[] = [
     format: 'quizzes',
     occasions: ['friendship', 'birthday'],
     primaryOccasionLabel: 'Friendship · Birthday',
-    availability: 'coming-soon',
+    availability: 'available',
     previewKind: 'best-friend-trivia',
     accentTone: 'peach',
+    runtimeTarget: {
+      kind: 'quiz',
+      quizId: 'best-friend-trivia',
+    },
   },
 
   // LETTERS
@@ -269,9 +395,12 @@ export const EXPERIENCE_TEMPLATES: ExperienceTemplate[] = [
     format: 'letters',
     occasions: ['long-distance', 'love', 'friendship', 'birthday'],
     primaryOccasionLabel: 'Long Distance · Love',
-    availability: 'coming-soon',
+    availability: 'available',
     previewKind: 'open-when',
     accentTone: 'rose',
+    runtimeTarget: {
+      kind: 'open-when',
+    },
   },
   {
     id: 'a-letter-for-you',
@@ -281,9 +410,12 @@ export const EXPERIENCE_TEMPLATES: ExperienceTemplate[] = [
     format: 'letters',
     occasions: ['love', 'anniversary', 'just-because', 'friendship'],
     primaryOccasionLabel: 'Love · Anniversary',
-    availability: 'coming-soon',
+    availability: 'available',
     previewKind: 'letter-for-you',
     accentTone: 'peach',
+    runtimeTarget: {
+      kind: 'letter-for-you',
+    },
   },
 
   // SCRAPBOOKS
@@ -295,9 +427,12 @@ export const EXPERIENCE_TEMPLATES: ExperienceTemplate[] = [
     format: 'scrapbooks',
     occasions: ['anniversary', 'friendship', 'love', 'birthday'],
     primaryOccasionLabel: 'Anniversary · Friendship',
-    availability: 'coming-soon',
+    availability: 'available',
     previewKind: 'our-memories',
     accentTone: 'blue',
+    runtimeTarget: {
+      kind: 'scrapbook',
+    },
   },
 
   // SURPRISES
@@ -309,9 +444,12 @@ export const EXPERIENCE_TEMPLATES: ExperienceTemplate[] = [
     format: 'surprises',
     occasions: ['birthday', 'love', 'anniversary', 'just-because'],
     primaryOccasionLabel: 'Birthday · Love',
-    availability: 'coming-soon',
+    availability: 'available',
     previewKind: 'reasons-special',
     accentTone: 'rose',
+    runtimeTarget: {
+      kind: 'reasons',
+    },
   },
   {
     id: 'mystery-gift-box',
@@ -321,9 +459,12 @@ export const EXPERIENCE_TEMPLATES: ExperienceTemplate[] = [
     format: 'surprises',
     occasions: ['birthday', 'just-because', 'anniversary', 'long-distance'],
     primaryOccasionLabel: 'Birthday · Just Because',
-    availability: 'coming-soon',
+    availability: 'available',
     previewKind: 'mystery-gift-box',
     accentTone: 'lavender',
+    runtimeTarget: {
+      kind: 'gift-box',
+    },
   },
 ];
 

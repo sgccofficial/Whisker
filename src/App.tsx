@@ -5,7 +5,7 @@
 
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, Eye, Home, Pencil } from 'lucide-react';
+import { ArrowLeft, Eye, Pencil } from 'lucide-react';
 import {
   DEFAULT_EXPERIENCE,
   ExperienceConfig,
@@ -26,7 +26,17 @@ import {
 } from './services/pageService';
 import { WhiskerHome } from './components/WhiskerHome';
 import { ExperienceCatalogue } from './components/ExperienceCatalogue';
+import { PersonalSpace } from './components/PersonalSpace';
 import { DeckExperience } from './components/DeckExperience';
+import { QuizExperience } from './components/QuizExperience';
+import { OpenWhenExperience } from './components/OpenWhenExperience';
+import { LetterForYouExperience } from './components/LetterForYouExperience';
+import { ScrapbookExperience } from './components/ScrapbookExperience';
+import { ReasonsExperience } from './components/ReasonsExperience';
+import { GiftBoxExperience } from './components/GiftBoxExperience';
+import { OccasionCardExperience } from './components/OccasionCardExperience';
+import { getQuizTemplateById, HOW_WELL_DO_YOU_KNOW_ME_QUIZ } from './data/quizzes';
+import { OccasionCardId, isOccasionCardId } from './data/occasionCards';
 import { AmbientBackdrop } from './components/AmbientBackdrop';
 import { WelcomeScene } from './components/WelcomeScene';
 import { TrustQuestionScene } from './components/TrustQuestionScene';
@@ -36,8 +46,23 @@ import { ScrapbookCard } from './components/ScrapbookCard';
 import { EndingScene } from './components/EndingScene';
 import { PhotoLightbox } from './components/PhotoLightbox';
 import { EditorMode, InlineEditorProvider } from './components/InlineEditorContext';
+import { WhiskerPageEnding } from './components/WhiskerPageEnding';
+import { UndoRedoControls } from './components/UndoRedoControls';
+import { useExperienceHistory } from './hooks/useExperienceHistory';
 
-type AppView = 'home' | 'catalogue' | 'best-friend-card' | 'deck';
+type AppView =
+  | 'home'
+  | 'catalogue'
+  | 'account'
+  | 'best-friend-card'
+  | 'occasion-card'
+  | 'deck'
+  | 'quiz'
+  | 'open-when'
+  | 'letter-for-you'
+  | 'scrapbook'
+  | 'reasons'
+  | 'gift-box';
 type JourneyStage = 'welcome' | 'question' | 'surprise' | 'card';
 type SaveState = 'idle' | 'saving' | 'saved';
 
@@ -67,14 +92,19 @@ export default function App() {
   const [selectedFormat, setSelectedFormat] = useState<ExperienceFormatId | 'all'>('all');
   const [selectedOccasion, setSelectedOccasion] = useState<OccasionId | 'all'>('all');
   const [activeDeckId, setActiveDeckId] = useState<string>(BEST_FRIEND_QUESTIONS_DECK.id);
-
-  // Direct in-place editing mode for Best Friend Card ('edit' vs recipient 'preview')
-  const [editorMode, setEditorMode] = useState<EditorMode>('edit');
-
-  // Existing Best Friend Card experience state (preserved intact)
-  const [cardConfig, setCardConfig] = useState<ExperienceConfig>(() =>
-    loadSavedExperience()
+  const [activeDeckStorageId, setActiveDeckStorageId] = useState<string>(
+    BEST_FRIEND_QUESTIONS_DECK.id
   );
+  const [isFreshDeckCopy, setIsFreshDeckCopy] = useState(false);
+  const [deckLaunchCount, setDeckLaunchCount] = useState(0);
+  const [activeExpId, setActiveExpId] = useState<string>('');
+  const [activeExpStorageId, setActiveExpStorageId] = useState<string>('');
+  const [isFreshExpCopy, setIsFreshExpCopy] = useState(false);
+
+  // Direct in-place editing mode for Best Friend Card ('preview' by default, switchable to 'edit')
+  const [editorMode, setEditorMode] = useState<EditorMode>('preview');
+
+  // Existing Best Friend Card experience state with isolated Undo/Redo history
   const [stage, setStage] = useState<JourneyStage>('welcome');
   const [scrapbookRevealed, setScrapbookRevealed] = useState(false);
   const [nearEnding, setNearEnding] = useState(false);
@@ -85,6 +115,30 @@ export default function App() {
   const effectiveEditorMode: EditorMode = isReadOnlyShared ? 'preview' : editorMode;
   const syncTimerRef = useRef<number | null>(null);
   const pendingConfigRef = useRef<ExperienceConfig | null>(null);
+  const scheduleCardSaveRef = useRef<(nextConfig: ExperienceConfig) => void>(() => {});
+  const replacePresentInPlaceRef = useRef<
+    (updater: (prev: ExperienceConfig) => ExperienceConfig) => void
+  >(() => {});
+
+  const [initialCardConfig] = useState<ExperienceConfig>(() => loadSavedExperience());
+
+  const {
+    state: cardConfig,
+    canUndo: canUndoCard,
+    canRedo: canRedoCard,
+    updateState: updateCardHistory,
+    undo: undoCard,
+    redo: redoCard,
+    commitGroup: commitCardHistoryGroup,
+    resetHistory: resetCardHistory,
+    replacePresentInPlace: replaceCardPresentInPlace,
+  } = useExperienceHistory<ExperienceConfig>('best-friend-card', initialCardConfig, {
+    enabled: !isReadOnlyShared,
+    onPersist: (nextConfig) => {
+      scheduleCardSaveRef.current(nextConfig);
+    },
+  });
+  replacePresentInPlaceRef.current = replaceCardPresentInPlace;
 
   // Load read-only shared Best Friend Card if ?p=<id> or ?g=<id> is in URL
   useEffect(() => {
@@ -175,7 +229,7 @@ export default function App() {
       setSaveState('saving');
       const baked = await bakeDefaultsToProject(nextConfig);
       if (baked) {
-        setCardConfig((current) => {
+        replacePresentInPlaceRef.current((current) => {
           const upgraded: ExperienceConfig = {
             ...current,
             photos: current.photos.map((photo, idx) => {
@@ -229,48 +283,105 @@ export default function App() {
     },
     [persistCardConfig]
   );
+  scheduleCardSaveRef.current = scheduleCardSave;
+
+  const DISCRETE_CONFIG_KEYS = new Set<string>([
+    'envelopeSealTone',
+    'envelopeSealSymbol',
+    'reflectionTapeTone',
+    'textAlignOverrides',
+  ]);
 
   const handlePatchCardConfig = useCallback(
     (patch: Partial<ExperienceConfig>) => {
       if (isReadOnlyShared) return;
-      setCardConfig((prev) => {
-        const next: ExperienceConfig = { ...prev, ...patch };
-        scheduleCardSave(next);
-        return next;
-      });
+      const keys = Object.keys(patch).sort();
+      const isDiscrete = keys.every((k) => DISCRETE_CONFIG_KEYS.has(k));
+      const groupKey = isDiscrete ? undefined : `patch:${keys.join(',')}`;
+      updateCardHistory((prev) => ({ ...prev, ...patch }), { groupKey });
     },
-    [isReadOnlyShared, scheduleCardSave]
+    [isReadOnlyShared, updateCardHistory]
   );
 
   const handleUpdatePhoto = useCallback(
     (id: string, patch: Partial<ScrapbookPhoto>) => {
       if (isReadOnlyShared) return;
-      setCardConfig((prev) => {
-        const next: ExperienceConfig = {
+      const keys = Object.keys(patch).sort();
+      const isDiscrete = keys.some(
+        (k) => k === 'src' || k === 'aspect' || k === 'tape'
+      );
+      const groupKey = isDiscrete ? undefined : `photo:${id}:${keys.join(',')}`;
+      updateCardHistory(
+        (prev) => ({
           ...prev,
           photos: prev.photos.map((photo) =>
             photo.id === id ? { ...photo, ...patch } : photo
           ),
-        };
-        scheduleCardSave(next);
-        return next;
-      });
+        }),
+        { groupKey }
+      );
     },
-    [isReadOnlyShared, scheduleCardSave]
+    [isReadOnlyShared, updateCardHistory]
   );
+
+  const handleUndoCard = useCallback(() => {
+    if (isReadOnlyShared) return;
+    undoCard();
+  }, [isReadOnlyShared, undoCard]);
+
+  const handleRedoCard = useCallback(() => {
+    if (isReadOnlyShared) return;
+    redoCard();
+  }, [isReadOnlyShared, redoCard]);
+
+  useEffect(() => {
+    if (
+      isReadOnlyShared ||
+      view !== 'best-friend-card' ||
+      effectiveEditorMode !== 'edit'
+    ) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleRedoCard();
+        } else {
+          handleUndoCard();
+        }
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        handleRedoCard();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isReadOnlyShared, view, effectiveEditorMode, handleUndoCard, handleRedoCard]);
 
   const handleSwitchEditorMode = useCallback(
     (nextMode: EditorMode) => {
+      commitCardHistoryGroup();
       if (nextMode === 'preview') {
         flushPendingCardSave();
       }
       setEditorMode(nextMode);
     },
-    [flushPendingCardSave]
+    [commitCardHistoryGroup, flushPendingCardSave]
   );
 
   const handleJumpScene = useCallback(
     (target: JourneyStage | 'scrapbook') => {
+      commitCardHistoryGroup();
       flushPendingCardSave();
       setActivePhoto(null);
       if (target === 'scrapbook') {
@@ -290,21 +401,23 @@ export default function App() {
       }
       window.scrollTo({ top: 0 });
     },
-    [flushPendingCardSave]
+    [commitCardHistoryGroup, flushPendingCardSave]
   );
 
   // Platform navigation handlers
   const handleGoHome = useCallback(() => {
+    commitCardHistoryGroup();
     flushPendingCardSave();
     setActivePhoto(null);
     setScrapbookRevealed(false);
     setNearEnding(false);
     setView('home');
     window.scrollTo({ top: 0 });
-  }, [flushPendingCardSave]);
+  }, [commitCardHistoryGroup, flushPendingCardSave]);
 
   const handleOpenCatalogue = useCallback(
     (format: ExperienceFormatId | 'all' = 'all', occasion: OccasionId | 'all' = 'all') => {
+      commitCardHistoryGroup();
       flushPendingCardSave();
       setActivePhoto(null);
       setSelectedFormat(format);
@@ -312,41 +425,168 @@ export default function App() {
       setView('catalogue');
       window.scrollTo({ top: 0 });
     },
-    [flushPendingCardSave]
+    [commitCardHistoryGroup, flushPendingCardSave]
   );
 
   const handleBackToCatalogue = useCallback(() => {
+    commitCardHistoryGroup();
     flushPendingCardSave();
     setActivePhoto(null);
     setScrapbookRevealed(false);
     setNearEnding(false);
     setView('catalogue');
     window.scrollTo({ top: 0 });
-  }, [flushPendingCardSave]);
+  }, [commitCardHistoryGroup, flushPendingCardSave]);
 
-  const handleLaunchTemplate = useCallback((template: ExperienceTemplate) => {
-    if (template.availability !== 'available' || !template.runtimeTarget) return;
+  const handleOpenAccount = useCallback(() => {
+    commitCardHistoryGroup();
+    flushPendingCardSave();
+    setActivePhoto(null);
+    setScrapbookRevealed(false);
+    setNearEnding(false);
+    setView('account');
+    window.scrollTo({ top: 0 });
+  }, [commitCardHistoryGroup, flushPendingCardSave]);
 
-    if (template.runtimeTarget.kind === 'best-friend-card') {
-      setSelectedFormat('cards');
-      setStage('welcome');
-      setScrapbookRevealed(false);
-      setNearEnding(false);
-      setActivePhoto(null);
-      setEditorMode('edit');
-      setSaveState('idle');
-      setView('best-friend-card');
-      window.scrollTo({ top: 0 });
-      return;
-    }
+  const handleLaunchTemplate = useCallback(
+    (template: ExperienceTemplate, deckStorageId?: string) => {
+      if (template.availability !== 'available' || !template.runtimeTarget) return;
 
-    if (template.runtimeTarget.kind === 'deck') {
+      if (template.runtimeTarget.kind === 'best-friend-card') {
+        const freshSaved = loadSavedExperience();
+        if (JSON.stringify(freshSaved) !== JSON.stringify(cardConfig)) {
+          resetCardHistory(freshSaved);
+        }
+        setSelectedFormat('cards');
+        setStage('welcome');
+        setScrapbookRevealed(false);
+        setNearEnding(false);
+        setActivePhoto(null);
+        setEditorMode('preview');
+        setSaveState('idle');
+        setView('best-friend-card');
+        window.scrollTo({ top: 0 });
+        return;
+      }
+
+      if (template.runtimeTarget.kind === 'deck') {
+        const targetDeckId = template.runtimeTarget.deckId;
+        setSelectedFormat('decks');
+        setActiveDeckId(targetDeckId);
+        setActiveDeckStorageId(deckStorageId ?? targetDeckId);
+        setIsFreshDeckCopy(false);
+        setDeckLaunchCount((count) => count + 1);
+        setView('deck');
+        window.scrollTo({ top: 0 });
+        return;
+      }
+
+      if (template.runtimeTarget.kind === 'quiz') {
+        const targetId = template.runtimeTarget.quizId;
+        setSelectedFormat('quizzes');
+        setActiveExpId(targetId);
+        setActiveExpStorageId(deckStorageId ?? targetId);
+        setIsFreshExpCopy(false);
+        setDeckLaunchCount((count) => count + 1);
+        setView('quiz');
+        window.scrollTo({ top: 0 });
+        return;
+      }
+
+      if (template.runtimeTarget.kind === 'occasion-card') {
+        const targetId = template.runtimeTarget.cardId;
+        setSelectedFormat('cards');
+        setActiveExpId(targetId);
+        setActiveExpStorageId(deckStorageId ?? targetId);
+        setIsFreshExpCopy(false);
+        setDeckLaunchCount((count) => count + 1);
+        setView('occasion-card');
+        window.scrollTo({ top: 0 });
+        return;
+      }
+
+      if (template.runtimeTarget.kind === 'open-when') {
+        setSelectedFormat('letters');
+        setActiveExpStorageId(deckStorageId ?? 'open-when');
+        setIsFreshExpCopy(false);
+        setDeckLaunchCount((count) => count + 1);
+        setView('open-when');
+        window.scrollTo({ top: 0 });
+        return;
+      }
+
+      if (template.runtimeTarget.kind === 'letter-for-you') {
+        setSelectedFormat('letters');
+        setActiveExpStorageId(deckStorageId ?? 'a-letter-for-you');
+        setIsFreshExpCopy(false);
+        setDeckLaunchCount((count) => count + 1);
+        setView('letter-for-you');
+        window.scrollTo({ top: 0 });
+        return;
+      }
+
+      if (template.runtimeTarget.kind === 'scrapbook') {
+        setSelectedFormat('scrapbooks');
+        setActiveExpStorageId(deckStorageId ?? 'our-memories');
+        setIsFreshExpCopy(false);
+        setDeckLaunchCount((count) => count + 1);
+        setView('scrapbook');
+        window.scrollTo({ top: 0 });
+        return;
+      }
+
+      if (template.runtimeTarget.kind === 'reasons') {
+        setSelectedFormat('surprises');
+        setActiveExpStorageId(deckStorageId ?? 'reasons-why-youre-special');
+        setIsFreshExpCopy(false);
+        setDeckLaunchCount((count) => count + 1);
+        setView('reasons');
+        window.scrollTo({ top: 0 });
+        return;
+      }
+
+      if (template.runtimeTarget.kind === 'gift-box') {
+        setSelectedFormat('surprises');
+        setActiveExpStorageId(deckStorageId ?? 'mystery-gift-box');
+        setIsFreshExpCopy(false);
+        setDeckLaunchCount((count) => count + 1);
+        setView('gift-box');
+        window.scrollTo({ top: 0 });
+      }
+    },
+    [cardConfig, resetCardHistory]
+  );
+
+  const handleCreateOwnDeckCopy = useCallback(
+    (newInstanceId: string, templateDeckId: string) => {
       setSelectedFormat('decks');
-      setActiveDeckId(template.runtimeTarget.deckId);
+      setActiveDeckId(templateDeckId);
+      setActiveDeckStorageId(newInstanceId);
+      setIsFreshDeckCopy(true);
+      setDeckLaunchCount((count) => count + 1);
       setView('deck');
       window.scrollTo({ top: 0 });
-    }
-  }, []);
+    },
+    []
+  );
+
+  const handleLaunchFreshCopy = useCallback(
+    (
+      nextView: AppView,
+      format: ExperienceFormatId,
+      newInstanceId: string,
+      templateId = ''
+    ) => {
+      setSelectedFormat(format);
+      if (templateId) setActiveExpId(templateId);
+      setActiveExpStorageId(newInstanceId);
+      setIsFreshExpCopy(true);
+      setDeckLaunchCount((count) => count + 1);
+      setView(nextView);
+      window.scrollTo({ top: 0 });
+    },
+    []
+  );
 
   const handleRevealScrapbook = useCallback(() => {
     setScrapbookRevealed(true);
@@ -382,8 +622,9 @@ export default function App() {
 
   if (isReadOnlyShared && sharedNotFound) {
     return (
-      <main className="min-h-[100dvh] w-full flex items-center justify-center bg-[#FBF8F1] text-[#2E2925] px-6">
-        <div className="max-w-md w-full rounded-2xl paper-card p-8 text-center space-y-4">
+      <main className="relative min-h-[100dvh] w-full flex flex-col bg-[#FBF8F1] text-[#2E2925] px-6 pt-12">
+        <div className="fixed inset-0 pointer-events-none paper-grain z-0" aria-hidden="true" />
+        <div className="relative z-10 my-auto max-w-md w-full mx-auto rounded-2xl paper-card p-8 text-center space-y-4">
           <h1
             className="text-2xl font-medium text-[#2E2925]"
             style={{ fontFamily: 'var(--font-serif-story)' }}
@@ -400,6 +641,7 @@ export default function App() {
             Go to Whisker
           </a>
         </div>
+        <WhiskerPageEnding className="max-w-md w-full mx-auto mt-16" />
       </main>
     );
   }
@@ -411,6 +653,7 @@ export default function App() {
         onSelectFormat={(format) => handleOpenCatalogue(format, 'all')}
         onSelectOccasion={(occasion) => handleOpenCatalogue('all', occasion)}
         onOpenCatalogue={() => handleOpenCatalogue('all', 'all')}
+        onOpenAccount={handleOpenAccount}
         onLaunchTemplate={handleLaunchTemplate}
       />
     );
@@ -422,10 +665,19 @@ export default function App() {
       <ExperienceCatalogue
         selectedFormat={selectedFormat}
         selectedOccasion={selectedOccasion}
-        onChangeFormat={setSelectedFormat}
-        onChangeOccasion={setSelectedOccasion}
         onBackHome={handleGoHome}
         onLaunchTemplate={handleLaunchTemplate}
+      />
+    );
+  }
+
+  // 2b. Local-first Personal Space ("Your space")
+  if (!isReadOnlyShared && view === 'account') {
+    return (
+      <PersonalSpace
+        onBackHome={handleGoHome}
+        onExploreCatalogue={() => handleOpenCatalogue('all', 'all')}
+        onOpenTemplate={handleLaunchTemplate}
       />
     );
   }
@@ -435,9 +687,110 @@ export default function App() {
     const activeDeck = getDeckContentById(activeDeckId) ?? BEST_FRIEND_QUESTIONS_DECK;
     return (
       <DeckExperience
+        key={`${activeDeckStorageId}-${deckLaunchCount}`}
         deck={activeDeck}
+        storageDeckId={activeDeckStorageId}
+        isFreshCopy={isFreshDeckCopy}
+        onCreateOwnCopy={handleCreateOwnDeckCopy}
         onBackToCatalogue={handleBackToCatalogue}
         onBackHome={handleGoHome}
+      />
+    );
+  }
+
+  // 3b. Quizzes
+  if (!isReadOnlyShared && view === 'quiz') {
+    const activeQuiz = getQuizTemplateById(activeExpId) ?? HOW_WELL_DO_YOU_KNOW_ME_QUIZ;
+    return (
+      <QuizExperience
+        key={`${activeExpStorageId}-${deckLaunchCount}`}
+        template={activeQuiz}
+        storageId={activeExpStorageId || activeQuiz.id}
+        isFreshCopy={isFreshExpCopy}
+        onCreateOwnCopy={(newId, tplId) => handleLaunchFreshCopy('quiz', 'quizzes', newId, tplId)}
+        onBackToCatalogue={handleBackToCatalogue}
+      />
+    );
+  }
+
+  // 3c. Letters — Open When...
+  if (!isReadOnlyShared && view === 'open-when') {
+    return (
+      <OpenWhenExperience
+        key={`${activeExpStorageId}-${deckLaunchCount}`}
+        storageId={activeExpStorageId || 'open-when'}
+        isFreshCopy={isFreshExpCopy}
+        onCreateOwnCopy={(newId) => handleLaunchFreshCopy('open-when', 'letters', newId)}
+        onBackToCatalogue={handleBackToCatalogue}
+      />
+    );
+  }
+
+  // 3d. Letters — A Letter for You
+  if (!isReadOnlyShared && view === 'letter-for-you') {
+    return (
+      <LetterForYouExperience
+        key={`${activeExpStorageId}-${deckLaunchCount}`}
+        storageId={activeExpStorageId || 'a-letter-for-you'}
+        isFreshCopy={isFreshExpCopy}
+        onCreateOwnCopy={(newId) => handleLaunchFreshCopy('letter-for-you', 'letters', newId)}
+        onBackToCatalogue={handleBackToCatalogue}
+      />
+    );
+  }
+
+  // 3e. Scrapbooks — Our Memories
+  if (!isReadOnlyShared && view === 'scrapbook') {
+    return (
+      <ScrapbookExperience
+        key={`${activeExpStorageId}-${deckLaunchCount}`}
+        storageId={activeExpStorageId || 'our-memories'}
+        isFreshCopy={isFreshExpCopy}
+        onCreateOwnCopy={(newId) => handleLaunchFreshCopy('scrapbook', 'scrapbooks', newId)}
+        onBackToCatalogue={handleBackToCatalogue}
+      />
+    );
+  }
+
+  // 3f. Surprises — Reasons Why You're Special
+  if (!isReadOnlyShared && view === 'reasons') {
+    return (
+      <ReasonsExperience
+        key={`${activeExpStorageId}-${deckLaunchCount}`}
+        storageId={activeExpStorageId || 'reasons-why-youre-special'}
+        isFreshCopy={isFreshExpCopy}
+        onCreateOwnCopy={(newId) => handleLaunchFreshCopy('reasons', 'surprises', newId)}
+        onBackToCatalogue={handleBackToCatalogue}
+      />
+    );
+  }
+
+  // 3g. Surprises — Mystery Gift Box
+  if (!isReadOnlyShared && view === 'gift-box') {
+    return (
+      <GiftBoxExperience
+        key={`${activeExpStorageId}-${deckLaunchCount}`}
+        storageId={activeExpStorageId || 'mystery-gift-box'}
+        isFreshCopy={isFreshExpCopy}
+        onCreateOwnCopy={(newId) => handleLaunchFreshCopy('gift-box', 'surprises', newId)}
+        onBackToCatalogue={handleBackToCatalogue}
+      />
+    );
+  }
+
+  // 3h. Tailored Occasion Cards (6 unique interactive card templates)
+  if (!isReadOnlyShared && view === 'occasion-card') {
+    const safeCardId: OccasionCardId = isOccasionCardId(activeExpId)
+      ? activeExpId
+      : 'birthday-card';
+    return (
+      <OccasionCardExperience
+        key={`${activeExpStorageId}-${deckLaunchCount}`}
+        cardId={safeCardId}
+        storageId={activeExpStorageId || safeCardId}
+        isFreshCopy={isFreshExpCopy}
+        onCreateOwnCopy={(newId, cId) => handleLaunchFreshCopy('occasion-card', 'cards', newId, cId)}
+        onBackToCatalogue={handleBackToCatalogue}
       />
     );
   }
@@ -448,45 +801,40 @@ export default function App() {
     stage === 'card' && scrapbookRevealed ? 'scrapbook' : stage;
 
   return (
-    <InlineEditorProvider mode={effectiveEditorMode}>
-      <main className="relative min-h-[100dvh] w-full overflow-x-clip bg-[#FBF8F1] text-[#2E2925]">
+    <InlineEditorProvider
+      mode={effectiveEditorMode}
+      onSelectionChange={commitCardHistoryGroup}
+    >
+      <main className="relative min-h-[100dvh] w-full flex flex-col overflow-x-clip bg-[#FBF8F1] text-[#2E2925]">
         {/* Soft warm paper backdrop with gentle drifting elements & tappable stars */}
         <AmbientBackdrop
           quiet={nearEnding}
           hideStars={Boolean(activePhoto) || effectiveEditorMode === 'edit'}
         />
 
-        {/* Lightweight Floating Mode & Navigation Layer (hidden on recipient shared links) */}
+        {/* Sticky Mode & Navigation Header (occupies real flow height so scenes centre cleanly below it) */}
         {!isReadOnlyShared && (
-          <div className="fixed top-3 left-3 right-3 z-40 flex flex-col items-center gap-2 pointer-events-none">
-            <div className="w-full max-w-5xl flex items-center justify-between gap-2">
-              {/* Left: Back to Catalogue & Home */}
-              <div className="flex items-center gap-1.5 pointer-events-auto">
-                <button
-                  type="button"
-                  onClick={handleBackToCatalogue}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-full bg-[#FFFDF8]/92 backdrop-blur-sm border border-[#2E2925]/10 text-xs font-medium text-[#5C534B] hover:text-[#2E2925] hover:bg-[#FFFDF8] transition-colors whitespace-nowrap shadow-xs"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Catalogue</span>
-                </button>
+          <header
+            data-editor-top-bar="true"
+            className="sticky top-0 z-40 w-full bg-[#FBF8F1]/90 backdrop-blur-sm border-b border-[#2E2925]/8 px-3 sm:px-5 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 flex flex-col items-center gap-2"
+          >
+            <div className="relative w-full max-w-5xl min-h-[44px] flex items-center justify-between gap-2">
+              {/* Left: Arrow-only back button to Catalogue */}
+              <button
+                type="button"
+                onClick={handleBackToCatalogue}
+                aria-label="Back to catalogue"
+                className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-full bg-[#FFFDF8] border border-[#2E2925]/10 text-[#5C534B] hover:text-[#2E2925] hover:bg-[#F4EFE4] transition-colors shadow-2xs shrink-0"
+              >
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+              </button>
 
-                <button
-                  type="button"
-                  onClick={handleGoHome}
-                  aria-label="Back to Whisker home"
-                  className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] rounded-full bg-[#FFFDF8]/92 backdrop-blur-sm border border-[#2E2925]/10 text-[#5C534B] hover:text-[#2E2925] hover:bg-[#FFFDF8] transition-colors shadow-xs"
-                >
-                  <Home className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              </div>
-
-              {/* Center: Clear Edit | Preview Mode Toggle */}
-              <div className="pointer-events-auto flex items-center gap-2">
+              {/* Center: Clear Edit | Preview Mode Toggle (true centred regardless of right status pill) */}
+              <div className="absolute left-1/2 -translate-x-1/2 flex items-center">
                 <div
                   role="group"
                   aria-label="Editor mode"
-                  className="inline-flex items-center p-1 rounded-full bg-[#FFFDF8]/95 backdrop-blur-sm border border-[#2E2925]/12 shadow-sm"
+                  className="inline-flex items-center p-1 rounded-full bg-[#FFFDF8] border border-[#2E2925]/12 shadow-2xs"
                 >
                   <button
                     type="button"
@@ -517,15 +865,25 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Right: Subtle live save feedback (balanced width for center alignment) */}
-              <div className="min-w-[72px] sm:min-w-[110px] flex justify-end pointer-events-auto">
-                {effectiveEditorMode === 'edit' && saveState !== 'idle' && (
-                  <span
-                    role="status"
-                    className="inline-flex items-center min-h-[34px] px-3 rounded-full bg-[#FFFDF8]/90 backdrop-blur-sm border border-[#2E2925]/8 text-[11px] text-[#645B53] whitespace-nowrap"
-                  >
-                    {saveState === 'saving' ? 'Saving…' : 'Saved'}
-                  </span>
+              {/* Right: Edit-mode Undo/Redo controls & subtle desktop save feedback (hidden in Preview) */}
+              <div className="min-w-[44px] flex justify-end items-center gap-2 shrink-0">
+                {effectiveEditorMode === 'edit' && (
+                  <>
+                    {saveState !== 'idle' && (
+                      <span
+                        role="status"
+                        className="hidden md:inline-flex items-center min-h-[34px] px-3 rounded-full bg-[#FFFDF8] border border-[#2E2925]/8 text-[11px] text-[#645B53] whitespace-nowrap"
+                      >
+                        {saveState === 'saving' ? 'Saving…' : 'Saved'}
+                      </span>
+                    )}
+                    <UndoRedoControls
+                      canUndo={canUndoCard}
+                      canRedo={canRedoCard}
+                      onUndo={handleUndoCard}
+                      onRedo={handleRedoCard}
+                    />
+                  </>
                 )}
               </div>
             </div>
@@ -534,7 +892,7 @@ export default function App() {
             {effectiveEditorMode === 'edit' && (
               <nav
                 aria-label="Jump to scene to edit"
-                className="pointer-events-auto max-w-full overflow-x-auto flex items-center gap-1 p-1 rounded-full bg-[#FFFDF8]/92 backdrop-blur-sm border border-[#2E2925]/10 shadow-xs"
+                className="max-w-full overflow-x-auto flex items-center gap-1 p-1 rounded-full bg-[#FFFDF8] border border-[#2E2925]/10 shadow-2xs"
               >
                 {SCENE_TABS.map((tab) => {
                   const isActive = activeSceneTab === tab.id;
@@ -556,14 +914,18 @@ export default function App() {
                 })}
               </nav>
             )}
-          </div>
+          </header>
         )}
 
-        {/* Background-blended brand mark continuing gently across all screens (hidden behind Edit toolbar to avoid overlap) */}
-        {effectiveEditorMode === 'preview' && (
+        {/* Centred understated brand watermark in Preview mode and shared recipient view */}
+        {(effectiveEditorMode === 'preview' || isReadOnlyShared) && (
           <div
             aria-label="whisker."
-            className="fixed top-16 left-1/2 -translate-x-1/2 z-[1] pointer-events-none select-none"
+            className={`relative z-10 w-full flex justify-center pointer-events-none select-none ${
+              isReadOnlyShared
+                ? 'pt-[max(1.25rem,env(safe-area-inset-top))] pb-1'
+                : 'pt-3.5 pb-0.5'
+            }`}
           >
             <span
               className="text-lg sm:text-xl font-semibold tracking-[-0.025em] text-[#7D7267]/50"
@@ -574,8 +936,8 @@ export default function App() {
           </div>
         )}
 
-        {/* Continuous Whisker interactive experience — same components in both Edit & Preview */}
-        <div className={effectiveEditorMode === 'edit' ? 'pt-12' : ''}>
+        {/* Continuous Whisker interactive experience — centred cleanly within the remaining viewport */}
+        <div className="relative z-10 flex-1 w-full flex flex-col pb-[env(safe-area-inset-bottom)]">
           <AnimatePresence mode="wait">
             {stage === 'welcome' && (
               <WelcomeScene
@@ -614,7 +976,7 @@ export default function App() {
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.55 }}
-                className="relative z-10 w-full"
+                className="relative z-10 flex-1 w-full flex flex-col"
               >
                 {/* Scene 05: Envelope opening into the first letter card */}
                 <EnvelopeScene
