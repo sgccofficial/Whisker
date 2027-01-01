@@ -5,7 +5,7 @@
 
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, Eye, Pencil } from 'lucide-react';
+import { ArrowLeft, Eye, Link2, Pencil } from 'lucide-react';
 import {
   DEFAULT_EXPERIENCE,
   ExperienceConfig,
@@ -24,9 +24,50 @@ import {
   fetchSharedPageById,
   getSharedPageIdFromUrl,
 } from './services/pageService';
+import {
+  CloudCreationRecord,
+  CreationExperienceType,
+  SharedSnapshotRecord,
+  createCreationId,
+  enqueueOfflineCreation,
+  fetchActiveShare,
+  fetchShareResponseById,
+  flushOfflineQueue,
+  getShareIdFromUrl,
+  getStoredResponseId,
+  removeOfflineCreation,
+  submitLockedShareResponse,
+  upsertCreation,
+} from './services/creationService';
+import { uploadCreationImage } from './services/storageService';
+import { useAuth } from './contexts/AuthContext';
+import { armBrowserBackGuard, useBackHandler } from './utils/backNavigation';
+import { ShareModal } from './components/ShareModal';
+import {
+  DeckPlayProgress,
+  SavedDeckState,
+  loadDeckState,
+  parseDeckState,
+} from './data/deckStorage';
+import { SavedQuizConfig, loadQuizConfig, parseQuizConfig } from './data/quizStorage';
+import {
+  SavedLetterConfig,
+  SavedOpenWhenConfig,
+  loadLetterConfig,
+  loadOpenWhenConfig,
+} from './data/letterStorage';
+import { SavedScrapbookConfig, loadScrapbookConfig } from './data/scrapbookStorage';
+import {
+  SavedGiftBoxConfig,
+  SavedReasonsConfig,
+  loadGiftBoxConfig,
+  loadReasonsConfig,
+} from './data/surpriseStorage';
+import { OccasionCardData } from './data/occasionCards';
+import { loadOccasionCardConfig } from './data/occasionCardStorage';
 import { WhiskerHome } from './components/WhiskerHome';
 import { ExperienceCatalogue } from './components/ExperienceCatalogue';
-import { PersonalSpace } from './components/PersonalSpace';
+import { PersonalSpace, SpaceTab } from './components/PersonalSpace';
 import { DeckExperience } from './components/DeckExperience';
 import { QuizExperience } from './components/QuizExperience';
 import { OpenWhenExperience } from './components/OpenWhenExperience';
@@ -64,7 +105,22 @@ type AppView =
   | 'reasons'
   | 'gift-box';
 type JourneyStage = 'welcome' | 'question' | 'surprise' | 'card';
-type SaveState = 'idle' | 'saving' | 'saved';
+type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+
+interface NavSnapshot {
+  view: AppView;
+  selectedFormat: ExperienceFormatId | 'all';
+  selectedOccasion: OccasionId | 'all';
+  activeDeckId: string;
+  activeDeckStorageId: string;
+  activeExpId: string;
+  activeExpStorageId: string;
+  activeCloudCreation: CloudCreationRecord | null;
+  cloudOverrideContent: Record<string, unknown> | null;
+  accountTab: SpaceTab;
+  editorMode: EditorMode;
+  scrollY: number;
+}
 
 const IS_DEV = import.meta.env.DEV;
 
@@ -77,18 +133,42 @@ const SCENE_TABS: Array<{ id: JourneyStage | 'scrapbook'; label: string }> = [
 ];
 
 export default function App() {
+  const { user, profile, isEmailVerified } = useAuth();
+
   // Preserve direct read-only shared links (?p=<id> or ?g=<id>)
   const [sharedPageId, setSharedPageId] = useState<string | null>(() =>
     getSharedPageIdFromUrl()
   );
+  // New universal share links (?s=<shareId>)
+  const [activeShareId, setActiveShareId] = useState<string | null>(() =>
+    getShareIdFromUrl()
+  );
+  const [activeShareSnapshot, setActiveShareSnapshot] = useState<SharedSnapshotRecord | null>(null);
+  const [shareLockedAnswers, setShareLockedAnswers] = useState<Record<string, unknown> | null>(null);
   const [loadingShared, setLoadingShared] = useState<boolean>(() =>
-    Boolean(getSharedPageIdFromUrl())
+    Boolean(getSharedPageIdFromUrl() || getShareIdFromUrl())
   );
   const [sharedNotFound, setSharedNotFound] = useState(false);
   const [sharedCardConfig, setSharedCardConfig] = useState<ExperienceConfig | null>(null);
 
-  // Platform navigation state: opens on the Whisker home screen
+  // Active cloud creation & ShareModal state
+  const [activeCloudCreation, setActiveCloudCreation] = useState<CloudCreationRecord | null>(null);
+  const [cloudOverrideContent, setCloudOverrideContent] = useState<Record<string, unknown> | null>(
+    null
+  );
+  const [cloudSaveState, setCloudSaveState] = useState<SaveState>('idle');
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const cloudSyncTimerRef = useRef<number | null>(null);
+  const lastCloudPayloadRef = useRef<{ content: Record<string, unknown>; title?: string } | null>(
+    null
+  );
+  const pendingCloudIdRef = useRef<string | null>(null);
+  const prevUidRef = useRef<string | null>(user?.uid ?? null);
+
+  // Platform navigation state & real Back history stack
   const [view, setView] = useState<AppView>('home');
+  const [accountTab, setAccountTab] = useState<SpaceTab>('creations');
+  const navHistoryRef = useRef<NavSnapshot[]>([]);
   const [selectedFormat, setSelectedFormat] = useState<ExperienceFormatId | 'all'>('all');
   const [selectedOccasion, setSelectedOccasion] = useState<OccasionId | 'all'>('all');
   const [activeDeckId, setActiveDeckId] = useState<string>(BEST_FRIEND_QUESTIONS_DECK.id);
@@ -111,7 +191,7 @@ export default function App() {
   const [activePhoto, setActivePhoto] = useState<ScrapbookPhoto | null>(null);
   const [saveState, setSaveState] = useState<SaveState>('idle');
 
-  const isReadOnlyShared = Boolean(sharedPageId);
+  const isReadOnlyShared = Boolean(sharedPageId || activeShareId);
   const effectiveEditorMode: EditorMode = isReadOnlyShared ? 'preview' : editorMode;
   const syncTimerRef = useRef<number | null>(null);
   const pendingConfigRef = useRef<ExperienceConfig | null>(null);
@@ -177,13 +257,59 @@ export default function App() {
     };
   }, [sharedPageId]);
 
+  // Load active ?s=<shareId> snapshot (plus any previously submitted locked response)
+  useEffect(() => {
+    if (!activeShareId) {
+      setActiveShareSnapshot(null);
+      setShareLockedAnswers(null);
+      return;
+    }
+
+    let active = true;
+    setLoadingShared(true);
+    setSharedNotFound(false);
+
+    fetchActiveShare(activeShareId)
+      .then(async (found) => {
+        if (!active) return;
+        if (!found) {
+          setLoadingShared(false);
+          setSharedNotFound(true);
+          return;
+        }
+        const storedRespId = getStoredResponseId(activeShareId);
+        if (storedRespId) {
+          const resp = await fetchShareResponseById(activeShareId, storedRespId);
+          if (active && resp?.locked) {
+            setShareLockedAnswers(resp.answers);
+          }
+        }
+        if (!active) return;
+        setActiveShareSnapshot(found);
+        setLoadingShared(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setLoadingShared(false);
+        setSharedNotFound(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [activeShareId]);
+
   // Watch browser navigation for shared URL changes
   useEffect(() => {
     const onPopState = () => {
       const nextShared = getSharedPageIdFromUrl();
+      const nextShareId = getShareIdFromUrl();
       setSharedPageId(nextShared);
-      if (!nextShared) {
+      setActiveShareId(nextShareId);
+      if (!nextShared && !nextShareId) {
         setSharedCardConfig(null);
+        setActiveShareSnapshot(null);
+        setShareLockedAnswers(null);
         setView('home');
         setActivePhoto(null);
       }
@@ -197,8 +323,52 @@ export default function App() {
       if (syncTimerRef.current) {
         window.clearTimeout(syncTimerRef.current);
       }
+      if (cloudSyncTimerRef.current) {
+        window.clearTimeout(cloudSyncTimerRef.current);
+      }
     };
   }, []);
+
+  // Isolate workspaces strictly whenever account UID changes (sign-out or account switch)
+  useEffect(() => {
+    const nextUid = user?.uid ?? null;
+    if (prevUidRef.current !== nextUid) {
+      prevUidRef.current = nextUid;
+      if (cloudSyncTimerRef.current) {
+        window.clearTimeout(cloudSyncTimerRef.current);
+        cloudSyncTimerRef.current = null;
+      }
+      pendingCloudIdRef.current = null;
+      lastCloudPayloadRef.current = null;
+      setActiveCloudCreation(null);
+      setCloudOverrideContent(null);
+      setCloudSaveState('idle');
+      navHistoryRef.current = navHistoryRef.current.filter(
+        (snap) => snap.view === 'home' || snap.view === 'catalogue' || snap.view === 'account'
+      );
+    }
+    if (nextUid && isEmailVerified) {
+      flushOfflineQueue(nextUid).catch(() => {});
+    }
+  }, [user?.uid, isEmailVerified]);
+
+  // Retry queued offline cloud writes when connectivity returns
+  useEffect(() => {
+    const onOnline = () => {
+      if (user?.uid && isEmailVerified) {
+        flushOfflineQueue(user.uid).catch(() => {});
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [user?.uid, isEmailVerified]);
+
+  // Fade out transient cloud "Saved" status
+  useEffect(() => {
+    if (cloudSaveState !== 'saved') return;
+    const t = window.setTimeout(() => setCloudSaveState('idle'), 2000);
+    return () => window.clearTimeout(t);
+  }, [cloudSaveState]);
 
   // Quiet ambient stars when scrolling into the closing scene of Best Friend Card
   useEffect(() => {
@@ -252,6 +422,325 @@ export default function App() {
     }
     setSaveState('saved');
   }, []);
+
+  // Helper to resolve current experience metadata & content for saving/sharing to Firestore
+  const buildCurrentCreationPayload = useCallback(
+    (overrideContent?: Record<string, unknown>, overrideTitle?: string) => {
+      const existingId =
+        activeCloudCreation?.id ??
+        pendingCloudIdRef.current ??
+        createCreationId(
+          view === 'deck'
+            ? activeDeckId
+            : view === 'best-friend-card'
+              ? 'best-friend-card'
+              : activeExpId || view
+        );
+      pendingCloudIdRef.current = existingId;
+
+      let experienceType: CreationExperienceType = 'deck';
+      let templateId = activeExpId || view;
+      let title = overrideTitle || 'Whisker creation';
+      let content: Record<string, unknown> = overrideContent ?? {};
+
+      if (view === 'best-friend-card') {
+        experienceType = 'best-friend-card';
+        templateId = 'best-friend-card';
+        const cfg = (overrideContent ?? cardConfig) as ExperienceConfig;
+        title = overrideTitle || cfg.envelopeLabel || 'Best Friend Card';
+        content = cfg as unknown as Record<string, unknown>;
+      } else if (view === 'deck') {
+        experienceType = 'deck';
+        templateId = activeDeckId;
+        const deckDef = getDeckContentById(activeDeckId) ?? BEST_FRIEND_QUESTIONS_DECK;
+        const state = (overrideContent ?? loadDeckState(deckDef, activeDeckStorageId)) as SavedDeckState;
+        title = overrideTitle || state.title || deckDef.title;
+        content = state as unknown as Record<string, unknown>;
+      } else if (view === 'quiz') {
+        experienceType = 'quiz';
+        templateId = activeExpId || HOW_WELL_DO_YOU_KNOW_ME_QUIZ.id;
+        const tpl = getQuizTemplateById(templateId) ?? HOW_WELL_DO_YOU_KNOW_ME_QUIZ;
+        const cfg = (overrideContent ?? loadQuizConfig(tpl, activeExpStorageId || templateId)) as SavedQuizConfig;
+        title = overrideTitle || cfg.title || tpl.title;
+        content = cfg as unknown as Record<string, unknown>;
+      } else if (view === 'open-when') {
+        experienceType = 'open-when';
+        templateId = 'open-when';
+        const cfg = (overrideContent ?? loadOpenWhenConfig(activeExpStorageId || 'open-when')) as SavedOpenWhenConfig;
+        title = overrideTitle || cfg.title || 'Open When...';
+        content = cfg as unknown as Record<string, unknown>;
+      } else if (view === 'letter-for-you') {
+        experienceType = 'letter-for-you';
+        templateId = 'a-letter-for-you';
+        const cfg = (overrideContent ?? loadLetterConfig(activeExpStorageId || 'a-letter-for-you')) as SavedLetterConfig;
+        title = overrideTitle || cfg.envelopeLabel || 'A Letter for You';
+        content = cfg as unknown as Record<string, unknown>;
+      } else if (view === 'scrapbook') {
+        experienceType = 'scrapbook';
+        templateId = 'our-memories';
+        const cfg = (overrideContent ?? loadScrapbookConfig(activeExpStorageId || 'our-memories')) as SavedScrapbookConfig;
+        title = overrideTitle || cfg.title || 'Our Memories';
+        content = cfg as unknown as Record<string, unknown>;
+      } else if (view === 'reasons') {
+        experienceType = 'reasons';
+        templateId = 'reasons-why-youre-special';
+        const cfg = (overrideContent ?? loadReasonsConfig(activeExpStorageId || 'reasons-why-youre-special')) as SavedReasonsConfig;
+        title = overrideTitle || cfg.title || 'Reasons Why You Are Special';
+        content = cfg as unknown as Record<string, unknown>;
+      } else if (view === 'gift-box') {
+        experienceType = 'gift-box';
+        templateId = 'mystery-gift-box';
+        const cfg = (overrideContent ?? loadGiftBoxConfig(activeExpStorageId || 'mystery-gift-box')) as SavedGiftBoxConfig;
+        title = overrideTitle || cfg.title || 'Mystery Gift Box';
+        content = cfg as unknown as Record<string, unknown>;
+      } else if (view === 'occasion-card') {
+        experienceType = 'occasion-card';
+        const safeCardId: OccasionCardId = isOccasionCardId(activeExpId)
+          ? activeExpId
+          : 'birthday-card';
+        templateId = safeCardId;
+        const cfg = (overrideContent ??
+          loadOccasionCardConfig(safeCardId, activeExpStorageId || safeCardId)) as OccasionCardData;
+        title = overrideTitle || cfg.headline || safeCardId;
+        content = cfg as unknown as Record<string, unknown>;
+      }
+
+      return {
+        id: existingId,
+        experienceType,
+        templateId,
+        title,
+        content,
+        order: activeCloudCreation?.order ?? 0,
+        published: activeCloudCreation?.published ?? false,
+        shareId: activeCloudCreation?.shareId ?? '',
+      };
+    },
+    [
+      activeCloudCreation,
+      view,
+      activeDeckId,
+      activeDeckStorageId,
+      activeExpId,
+      activeExpStorageId,
+      cardConfig,
+    ]
+  );
+
+  const runCloudSave = useCallback(
+    async (nextContent: Record<string, unknown>, title?: string) => {
+      if (!user || !isEmailVerified) return;
+      const payload = buildCurrentCreationPayload(nextContent, title);
+      setCloudSaveState('saving');
+      try {
+        const saved = await upsertCreation(payload);
+        removeOfflineCreation(user.uid, saved.id);
+        setActiveCloudCreation(saved);
+        setCloudSaveState('saved');
+      } catch {
+        enqueueOfflineCreation(user.uid, {
+          id: payload.id,
+          experienceType: payload.experienceType,
+          templateId: payload.templateId,
+          title: payload.title,
+          content: payload.content,
+          order: payload.order,
+          published: payload.published,
+          shareId: payload.shareId,
+          queuedAt: Date.now(),
+        });
+        setCloudSaveState('error');
+      }
+    },
+    [user, isEmailVerified, buildCurrentCreationPayload]
+  );
+
+  const scheduleCloudSync = useCallback(
+    (nextContent: Record<string, unknown>, title?: string) => {
+      if (!user || !isEmailVerified) return;
+      lastCloudPayloadRef.current = { content: nextContent, title };
+      if (cloudSyncTimerRef.current) {
+        window.clearTimeout(cloudSyncTimerRef.current);
+      }
+      setCloudSaveState('saving');
+      cloudSyncTimerRef.current = window.setTimeout(() => {
+        runCloudSave(nextContent, title);
+      }, 900);
+    },
+    [user, isEmailVerified, runCloudSave]
+  );
+
+  const handleRetryCloudSave = useCallback(() => {
+    if (!lastCloudPayloadRef.current) return;
+    runCloudSave(lastCloudPayloadRef.current.content, lastCloudPayloadRef.current.title);
+  }, [runCloudSave]);
+
+  const handleEnsureCurrentSaved = useCallback(async () => {
+    if (!user || !isEmailVerified) return null;
+    const payload = buildCurrentCreationPayload();
+    const saved = await upsertCreation(payload);
+    setActiveCloudCreation(saved);
+    return saved;
+  }, [user, isEmailVerified, buildCurrentCreationPayload]);
+
+  const pushNavHistory = useCallback(() => {
+    navHistoryRef.current.push({
+      view,
+      selectedFormat,
+      selectedOccasion,
+      activeDeckId,
+      activeDeckStorageId,
+      activeExpId,
+      activeExpStorageId,
+      activeCloudCreation,
+      cloudOverrideContent,
+      accountTab,
+      editorMode,
+      scrollY: typeof window !== 'undefined' ? window.scrollY : 0,
+    });
+    if (navHistoryRef.current.length > 30) {
+      navHistoryRef.current.shift();
+    }
+    armBrowserBackGuard();
+  }, [
+    view,
+    selectedFormat,
+    selectedOccasion,
+    activeDeckId,
+    activeDeckStorageId,
+    activeExpId,
+    activeExpStorageId,
+    activeCloudCreation,
+    cloudOverrideContent,
+    accountTab,
+    editorMode,
+  ]);
+
+  const handleOpenCloudCreation = useCallback(
+    (creation: CloudCreationRecord) => {
+      pushNavHistory();
+      pendingCloudIdRef.current = creation.id;
+      setActiveCloudCreation(creation);
+      setCloudOverrideContent(creation.content);
+      setCloudSaveState('idle');
+      setEditorMode('preview');
+      setDeckLaunchCount((count) => count + 1);
+
+      switch (creation.experienceType) {
+        case 'best-friend-card':
+          resetCardHistory(creation.content as unknown as ExperienceConfig);
+          setStage('welcome');
+          setScrapbookRevealed(false);
+          setView('best-friend-card');
+          break;
+        case 'deck':
+          setSelectedFormat('decks');
+          setActiveDeckId(creation.templateId);
+          setActiveDeckStorageId(creation.id);
+          setIsFreshDeckCopy(false);
+          setView('deck');
+          break;
+        case 'quiz':
+          setSelectedFormat('quizzes');
+          setActiveExpId(creation.templateId);
+          setActiveExpStorageId(creation.id);
+          setIsFreshExpCopy(false);
+          setView('quiz');
+          break;
+        case 'occasion-card':
+          setSelectedFormat('cards');
+          setActiveExpId(creation.templateId);
+          setActiveExpStorageId(creation.id);
+          setIsFreshExpCopy(false);
+          setView('occasion-card');
+          break;
+        case 'open-when':
+          setSelectedFormat('letters');
+          setActiveExpStorageId(creation.id);
+          setIsFreshExpCopy(false);
+          setView('open-when');
+          break;
+        case 'letter-for-you':
+          setSelectedFormat('letters');
+          setActiveExpStorageId(creation.id);
+          setIsFreshExpCopy(false);
+          setView('letter-for-you');
+          break;
+        case 'scrapbook':
+          setSelectedFormat('scrapbooks');
+          setActiveExpStorageId(creation.id);
+          setIsFreshExpCopy(false);
+          setView('scrapbook');
+          break;
+        case 'reasons':
+          setSelectedFormat('surprises');
+          setActiveExpStorageId(creation.id);
+          setIsFreshExpCopy(false);
+          setView('reasons');
+          break;
+        case 'gift-box':
+          setSelectedFormat('surprises');
+          setActiveExpStorageId(creation.id);
+          setIsFreshExpCopy(false);
+          setView('gift-box');
+          break;
+      }
+      window.scrollTo({ top: 0 });
+    },
+    [pushNavHistory, resetCardHistory]
+  );
+
+  const handleShareButtonClick = useCallback(() => {
+    setShareModalOpen(true);
+  }, []);
+
+  const renderShareButton = useCallback(
+    () => (
+      <button
+        type="button"
+        onClick={handleShareButtonClick}
+        aria-label="Share experience"
+        className="w-[82px] h-[38px] sm:w-[88px] sm:h-[40px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#FFFDF8] border border-[#2E2925]/12 text-xs font-medium text-[#2E2925] hover:bg-[#F4EFE4] active:bg-[#EFE7DA] transition-colors shadow-2xs shrink-0 whitespace-nowrap"
+      >
+        <Link2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        <span>Share</span>
+      </button>
+    ),
+    [handleShareButtonClick]
+  );
+
+  const renderSyncPill = useCallback(() => {
+    if (!user || !isEmailVerified || cloudSaveState === 'idle') return null;
+    if (cloudSaveState === 'error') {
+      return (
+        <button
+          type="button"
+          onClick={handleRetryCloudSave}
+          className="inline-flex items-center min-h-[26px] px-2.5 rounded-full bg-[#FDF2F0] border border-[#C97B72]/35 text-[11px] font-medium text-[#8C3F37] whitespace-nowrap"
+        >
+          Retry save
+        </button>
+      );
+    }
+    return (
+      <span
+        role="status"
+        className="inline-flex items-center min-h-[26px] px-2.5 rounded-full bg-[#FFFDF8] border border-[#2E2925]/8 text-[11px] text-[#645B53] whitespace-nowrap"
+      >
+        {cloudSaveState === 'saving' ? 'Saving…' : 'Saved'}
+      </span>
+    );
+  }, [user, isEmailVerified, cloudSaveState, handleRetryCloudSave]);
+
+  const handleUploadScrapbookPhoto = useCallback(
+    async (file: File): Promise<string | null> => {
+      if (!user || !isEmailVerified) return null;
+      const cid = activeCloudCreation?.id ?? createCreationId('our-memories');
+      const res = await uploadCreationImage(cid, file);
+      return res.url;
+    },
+    [user, isEmailVerified, activeCloudCreation]
+  );
 
   const flushPendingCardSave = useCallback(() => {
     if (syncTimerRef.current) {
@@ -335,11 +824,7 @@ export default function App() {
   }, [isReadOnlyShared, redoCard]);
 
   useEffect(() => {
-    if (
-      isReadOnlyShared ||
-      view !== 'best-friend-card' ||
-      effectiveEditorMode !== 'edit'
-    ) {
+    if (isReadOnlyShared || view !== 'best-friend-card') {
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
@@ -366,7 +851,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isReadOnlyShared, view, effectiveEditorMode, handleUndoCard, handleRedoCard]);
+  }, [isReadOnlyShared, view, handleUndoCard, handleRedoCard]);
 
   const handleSwitchEditorMode = useCallback(
     (nextMode: EditorMode) => {
@@ -404,59 +889,143 @@ export default function App() {
     [commitCardHistoryGroup, flushPendingCardSave]
   );
 
-  // Platform navigation handlers
+  // Platform navigation handlers backed by real history stack
   const handleGoHome = useCallback(() => {
     commitCardHistoryGroup();
     flushPendingCardSave();
     setActivePhoto(null);
     setScrapbookRevealed(false);
     setNearEnding(false);
+    navHistoryRef.current = [];
     setView('home');
     window.scrollTo({ top: 0 });
   }, [commitCardHistoryGroup, flushPendingCardSave]);
+
+  const handleBack = useCallback(() => {
+    commitCardHistoryGroup();
+    flushPendingCardSave();
+    setActivePhoto(null);
+    setNearEnding(false);
+    const prev = navHistoryRef.current.pop();
+    if (prev) {
+      setSelectedFormat(prev.selectedFormat);
+      setSelectedOccasion(prev.selectedOccasion);
+      setActiveDeckId(prev.activeDeckId);
+      setActiveDeckStorageId(prev.activeDeckStorageId);
+      setActiveExpId(prev.activeExpId);
+      setActiveExpStorageId(prev.activeExpStorageId);
+      setActiveCloudCreation(prev.activeCloudCreation);
+      setCloudOverrideContent(prev.cloudOverrideContent);
+      pendingCloudIdRef.current = prev.activeCloudCreation?.id ?? null;
+      setAccountTab(prev.accountTab);
+      setEditorMode(prev.editorMode);
+      setView(prev.view);
+      window.setTimeout(() => window.scrollTo({ top: prev.scrollY }), 0);
+      return;
+    }
+    if (view === 'catalogue' || view === 'account') {
+      setView('home');
+    } else {
+      setView('catalogue');
+    }
+    window.scrollTo({ top: 0 });
+  }, [commitCardHistoryGroup, flushPendingCardSave, view]);
+
+  const handleBestFriendCardBack = useCallback((): boolean => {
+    if (activePhoto) {
+      setActivePhoto(null);
+      return true;
+    }
+    if (stage === 'card' && scrapbookRevealed) {
+      setScrapbookRevealed(false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return true;
+    }
+    if (stage === 'card') {
+      setStage('surprise');
+      window.scrollTo({ top: 0 });
+      return true;
+    }
+    if (stage === 'surprise') {
+      setStage('question');
+      window.scrollTo({ top: 0 });
+      return true;
+    }
+    if (stage === 'question') {
+      setStage('welcome');
+      window.scrollTo({ top: 0 });
+      return true;
+    }
+    handleBack();
+    return true;
+  }, [activePhoto, stage, scrapbookRevealed, handleBack]);
+
+  useBackHandler(
+    () => {
+      handleBack();
+      return true;
+    },
+    !isReadOnlyShared && view === 'catalogue'
+  );
+
+  useBackHandler(
+    handleBestFriendCardBack,
+    !isReadOnlyShared && view === 'best-friend-card'
+  );
 
   const handleOpenCatalogue = useCallback(
     (format: ExperienceFormatId | 'all' = 'all', occasion: OccasionId | 'all' = 'all') => {
       commitCardHistoryGroup();
       flushPendingCardSave();
+      pushNavHistory();
       setActivePhoto(null);
       setSelectedFormat(format);
       setSelectedOccasion(occasion);
       setView('catalogue');
       window.scrollTo({ top: 0 });
     },
-    [commitCardHistoryGroup, flushPendingCardSave]
+    [commitCardHistoryGroup, flushPendingCardSave, pushNavHistory]
   );
-
-  const handleBackToCatalogue = useCallback(() => {
-    commitCardHistoryGroup();
-    flushPendingCardSave();
-    setActivePhoto(null);
-    setScrapbookRevealed(false);
-    setNearEnding(false);
-    setView('catalogue');
-    window.scrollTo({ top: 0 });
-  }, [commitCardHistoryGroup, flushPendingCardSave]);
 
   const handleOpenAccount = useCallback(() => {
     commitCardHistoryGroup();
     flushPendingCardSave();
+    pushNavHistory();
     setActivePhoto(null);
     setScrapbookRevealed(false);
     setNearEnding(false);
+    setAccountTab('creations');
     setView('account');
     window.scrollTo({ top: 0 });
-  }, [commitCardHistoryGroup, flushPendingCardSave]);
+  }, [commitCardHistoryGroup, flushPendingCardSave, pushNavHistory]);
 
   const handleLaunchTemplate = useCallback(
     (template: ExperienceTemplate, deckStorageId?: string) => {
       if (template.availability !== 'available' || !template.runtimeTarget) return;
+      pushNavHistory();
+      setActiveCloudCreation(null);
+      setCloudOverrideContent(null);
+      setCloudSaveState('idle');
+
+      // When signed in and starting a fresh template, assign a unique cloud ID immediately
+      // and prefill the creator's profile name as a non-destructive default.
+      const isSignedInVerified = Boolean(user && isEmailVerified);
+      const isNewTemplateLaunch = !deckStorageId && isSignedInVerified;
+      const newCloudId = isNewTemplateLaunch ? createCreationId(template.id) : null;
+      pendingCloudIdRef.current = newCloudId;
+      const defaultCreatorName = (
+        profile?.displayName ||
+        user?.displayName ||
+        profile?.username ||
+        ''
+      ).trim();
 
       if (template.runtimeTarget.kind === 'best-friend-card') {
         const freshSaved = loadSavedExperience();
-        if (JSON.stringify(freshSaved) !== JSON.stringify(cardConfig)) {
-          resetCardHistory(freshSaved);
+        if (isNewTemplateLaunch && defaultCreatorName) {
+          freshSaved.endingSignOff = `with love, ${defaultCreatorName}`;
         }
+        resetCardHistory(freshSaved);
         setSelectedFormat('cards');
         setStage('welcome');
         setScrapbookRevealed(false);
@@ -471,9 +1040,10 @@ export default function App() {
 
       if (template.runtimeTarget.kind === 'deck') {
         const targetDeckId = template.runtimeTarget.deckId;
+        const resolvedStorage = deckStorageId ?? newCloudId ?? targetDeckId;
         setSelectedFormat('decks');
         setActiveDeckId(targetDeckId);
-        setActiveDeckStorageId(deckStorageId ?? targetDeckId);
+        setActiveDeckStorageId(resolvedStorage);
         setIsFreshDeckCopy(false);
         setDeckLaunchCount((count) => count + 1);
         setView('deck');
@@ -485,7 +1055,7 @@ export default function App() {
         const targetId = template.runtimeTarget.quizId;
         setSelectedFormat('quizzes');
         setActiveExpId(targetId);
-        setActiveExpStorageId(deckStorageId ?? targetId);
+        setActiveExpStorageId(deckStorageId ?? newCloudId ?? targetId);
         setIsFreshExpCopy(false);
         setDeckLaunchCount((count) => count + 1);
         setView('quiz');
@@ -497,7 +1067,7 @@ export default function App() {
         const targetId = template.runtimeTarget.cardId;
         setSelectedFormat('cards');
         setActiveExpId(targetId);
-        setActiveExpStorageId(deckStorageId ?? targetId);
+        setActiveExpStorageId(deckStorageId ?? newCloudId ?? targetId);
         setIsFreshExpCopy(false);
         setDeckLaunchCount((count) => count + 1);
         setView('occasion-card');
@@ -507,7 +1077,7 @@ export default function App() {
 
       if (template.runtimeTarget.kind === 'open-when') {
         setSelectedFormat('letters');
-        setActiveExpStorageId(deckStorageId ?? 'open-when');
+        setActiveExpStorageId(deckStorageId ?? newCloudId ?? 'open-when');
         setIsFreshExpCopy(false);
         setDeckLaunchCount((count) => count + 1);
         setView('open-when');
@@ -516,8 +1086,16 @@ export default function App() {
       }
 
       if (template.runtimeTarget.kind === 'letter-for-you') {
+        const resolved = deckStorageId ?? newCloudId ?? 'a-letter-for-you';
+        if (isNewTemplateLaunch && defaultCreatorName) {
+          const base = loadLetterConfig(resolved);
+          setCloudOverrideContent({
+            ...base,
+            fromLabel: `with love, ${defaultCreatorName}`,
+          } as unknown as Record<string, unknown>);
+        }
         setSelectedFormat('letters');
-        setActiveExpStorageId(deckStorageId ?? 'a-letter-for-you');
+        setActiveExpStorageId(resolved);
         setIsFreshExpCopy(false);
         setDeckLaunchCount((count) => count + 1);
         setView('letter-for-you');
@@ -527,7 +1105,7 @@ export default function App() {
 
       if (template.runtimeTarget.kind === 'scrapbook') {
         setSelectedFormat('scrapbooks');
-        setActiveExpStorageId(deckStorageId ?? 'our-memories');
+        setActiveExpStorageId(deckStorageId ?? newCloudId ?? 'our-memories');
         setIsFreshExpCopy(false);
         setDeckLaunchCount((count) => count + 1);
         setView('scrapbook');
@@ -537,7 +1115,7 @@ export default function App() {
 
       if (template.runtimeTarget.kind === 'reasons') {
         setSelectedFormat('surprises');
-        setActiveExpStorageId(deckStorageId ?? 'reasons-why-youre-special');
+        setActiveExpStorageId(deckStorageId ?? newCloudId ?? 'reasons-why-youre-special');
         setIsFreshExpCopy(false);
         setDeckLaunchCount((count) => count + 1);
         setView('reasons');
@@ -546,15 +1124,23 @@ export default function App() {
       }
 
       if (template.runtimeTarget.kind === 'gift-box') {
+        const resolved = deckStorageId ?? newCloudId ?? 'mystery-gift-box';
+        if (isNewTemplateLaunch && defaultCreatorName) {
+          const base = loadGiftBoxConfig(resolved);
+          setCloudOverrideContent({
+            ...base,
+            senderName: defaultCreatorName,
+          } as unknown as Record<string, unknown>);
+        }
         setSelectedFormat('surprises');
-        setActiveExpStorageId(deckStorageId ?? 'mystery-gift-box');
+        setActiveExpStorageId(resolved);
         setIsFreshExpCopy(false);
         setDeckLaunchCount((count) => count + 1);
         setView('gift-box');
         window.scrollTo({ top: 0 });
       }
     },
-    [cardConfig, resetCardHistory]
+    [pushNavHistory, user, isEmailVerified, profile, resetCardHistory]
   );
 
   const handleCreateOwnDeckCopy = useCallback(
@@ -646,6 +1232,174 @@ export default function App() {
     );
   }
 
+  // Active ?s=<shareId> Recipient-Only Views
+  if (activeShareId && activeShareSnapshot) {
+    const returnToWhisker = () => {
+      window.location.href = window.location.pathname;
+    };
+    const makeFreshFromShare = (
+      nextView: AppView,
+      format: ExperienceFormatId,
+      newId: string,
+      templateId = ''
+    ) => {
+      setActiveShareId(null);
+      setActiveShareSnapshot(null);
+      setShareLockedAnswers(null);
+      window.history.replaceState({}, '', window.location.pathname);
+      handleLaunchFreshCopy(nextView, format, newId, templateId);
+    };
+
+    if (activeShareSnapshot.experienceType === 'deck') {
+      const deckDef =
+        getDeckContentById(activeShareSnapshot.templateId) ?? BEST_FRIEND_QUESTIONS_DECK;
+      const parsed = parseDeckState(
+        JSON.stringify(activeShareSnapshot.content),
+        deckDef
+      );
+      return (
+        <DeckExperience
+          key={`share-${activeShareSnapshot.shareId}`}
+          deck={deckDef}
+          storageDeckId={activeShareSnapshot.shareId}
+          readOnlyRecipient
+          initialStateOverride={parsed}
+          initialRecipientAnswers={
+            shareLockedAnswers
+              ? (shareLockedAnswers as unknown as DeckPlayProgress)
+              : undefined
+          }
+          initiallyCompleted={Boolean(shareLockedAnswers)}
+          onSubmitRecipientAnswers={async (answers) => {
+            await submitLockedShareResponse(
+              activeShareSnapshot,
+              answers as unknown as Record<string, unknown>
+            );
+            setShareLockedAnswers(answers as unknown as Record<string, unknown>);
+          }}
+          onCreateOwnCopy={(newId, tplId) =>
+            makeFreshFromShare('deck', 'decks', newId, tplId)
+          }
+          onBackToCatalogue={returnToWhisker}
+          onBackHome={returnToWhisker}
+        />
+      );
+    }
+
+    if (activeShareSnapshot.experienceType === 'quiz') {
+      const quizDef =
+        getQuizTemplateById(activeShareSnapshot.templateId) ?? HOW_WELL_DO_YOU_KNOW_ME_QUIZ;
+      const parsed = parseQuizConfig(activeShareSnapshot.content, quizDef);
+      return (
+        <QuizExperience
+          key={`share-${activeShareSnapshot.shareId}`}
+          template={quizDef}
+          storageId={activeShareSnapshot.shareId}
+          readOnlyRecipient
+          initialConfigOverride={parsed}
+          initialRecipientAnswers={
+            shareLockedAnswers
+              ? (shareLockedAnswers as Record<string, number>)
+              : undefined
+          }
+          initiallyCompleted={Boolean(shareLockedAnswers)}
+          onSubmitRecipientAnswers={async (answers) => {
+            await submitLockedShareResponse(activeShareSnapshot, answers);
+            setShareLockedAnswers(answers);
+          }}
+          onCreateOwnCopy={(newId, tplId) =>
+            makeFreshFromShare('quiz', 'quizzes', newId, tplId)
+          }
+          onBackToCatalogue={returnToWhisker}
+        />
+      );
+    }
+
+    if (activeShareSnapshot.experienceType === 'open-when') {
+      return (
+        <OpenWhenExperience
+          key={`share-${activeShareSnapshot.shareId}`}
+          storageId={activeShareSnapshot.shareId}
+          readOnlyRecipient
+          initialConfigOverride={activeShareSnapshot.content as unknown as SavedOpenWhenConfig}
+          onCreateOwnCopy={(newId) => makeFreshFromShare('open-when', 'letters', newId)}
+          onBackToCatalogue={returnToWhisker}
+        />
+      );
+    }
+
+    if (activeShareSnapshot.experienceType === 'letter-for-you') {
+      return (
+        <LetterForYouExperience
+          key={`share-${activeShareSnapshot.shareId}`}
+          storageId={activeShareSnapshot.shareId}
+          readOnlyRecipient
+          initialConfigOverride={activeShareSnapshot.content as unknown as SavedLetterConfig}
+          onCreateOwnCopy={(newId) => makeFreshFromShare('letter-for-you', 'letters', newId)}
+          onBackToCatalogue={returnToWhisker}
+        />
+      );
+    }
+
+    if (activeShareSnapshot.experienceType === 'scrapbook') {
+      return (
+        <ScrapbookExperience
+          key={`share-${activeShareSnapshot.shareId}`}
+          storageId={activeShareSnapshot.shareId}
+          readOnlyRecipient
+          initialConfigOverride={activeShareSnapshot.content as unknown as SavedScrapbookConfig}
+          onCreateOwnCopy={(newId) => makeFreshFromShare('scrapbook', 'scrapbooks', newId)}
+          onBackToCatalogue={returnToWhisker}
+        />
+      );
+    }
+
+    if (activeShareSnapshot.experienceType === 'reasons') {
+      return (
+        <ReasonsExperience
+          key={`share-${activeShareSnapshot.shareId}`}
+          storageId={activeShareSnapshot.shareId}
+          readOnlyRecipient
+          initialConfigOverride={activeShareSnapshot.content as unknown as SavedReasonsConfig}
+          onCreateOwnCopy={(newId) => makeFreshFromShare('reasons', 'surprises', newId)}
+          onBackToCatalogue={returnToWhisker}
+        />
+      );
+    }
+
+    if (activeShareSnapshot.experienceType === 'gift-box') {
+      return (
+        <GiftBoxExperience
+          key={`share-${activeShareSnapshot.shareId}`}
+          storageId={activeShareSnapshot.shareId}
+          readOnlyRecipient
+          initialConfigOverride={activeShareSnapshot.content as unknown as SavedGiftBoxConfig}
+          onCreateOwnCopy={(newId) => makeFreshFromShare('gift-box', 'surprises', newId)}
+          onBackToCatalogue={returnToWhisker}
+        />
+      );
+    }
+
+    if (activeShareSnapshot.experienceType === 'occasion-card') {
+      const safeCardId: OccasionCardId = isOccasionCardId(activeShareSnapshot.templateId)
+        ? activeShareSnapshot.templateId
+        : 'birthday-card';
+      return (
+        <OccasionCardExperience
+          key={`share-${activeShareSnapshot.shareId}`}
+          cardId={safeCardId}
+          storageId={activeShareSnapshot.shareId}
+          readOnlyRecipient
+          initialConfigOverride={activeShareSnapshot.content as unknown as OccasionCardData}
+          onCreateOwnCopy={(newId, cId) =>
+            makeFreshFromShare('occasion-card', 'cards', newId, cId)
+          }
+          onBackToCatalogue={returnToWhisker}
+        />
+      );
+    }
+  }
+
   // 1. Whisker Home Screen
   if (!isReadOnlyShared && view === 'home') {
     return (
@@ -665,20 +1419,42 @@ export default function App() {
       <ExperienceCatalogue
         selectedFormat={selectedFormat}
         selectedOccasion={selectedOccasion}
-        onBackHome={handleGoHome}
+        onBackHome={handleBack}
         onLaunchTemplate={handleLaunchTemplate}
       />
     );
   }
 
-  // 2b. Local-first Personal Space ("Your space")
+  // 2b. Personal Space (My Account & My Creations with Guest mode + Firebase Auth)
   if (!isReadOnlyShared && view === 'account') {
     return (
-      <PersonalSpace
-        onBackHome={handleGoHome}
-        onExploreCatalogue={() => handleOpenCatalogue('all', 'all')}
-        onOpenTemplate={handleLaunchTemplate}
-      />
+      <>
+        <PersonalSpace
+          initialTab={accountTab}
+          onTabChange={setAccountTab}
+          onBack={handleBack}
+          onGoHome={handleGoHome}
+          onExploreCatalogue={() => handleOpenCatalogue('all', 'all')}
+          onOpenTemplate={handleLaunchTemplate}
+          onOpenCloudCreation={handleOpenCloudCreation}
+          onShareCloudCreation={(creation) => {
+            setActiveCloudCreation(creation);
+            setShareModalOpen(true);
+          }}
+          onAfterSignOut={() => {
+            setActiveCloudCreation(null);
+            setCloudOverrideContent(null);
+            pendingCloudIdRef.current = null;
+            navHistoryRef.current = [];
+          }}
+        />
+        <ShareModal
+          open={shareModalOpen}
+          onClose={() => setShareModalOpen(false)}
+          creation={activeCloudCreation}
+          onUpdatedCreation={(updated) => setActiveCloudCreation(updated)}
+        />
+      </>
     );
   }
 
@@ -686,15 +1462,33 @@ export default function App() {
   if (!isReadOnlyShared && view === 'deck') {
     const activeDeck = getDeckContentById(activeDeckId) ?? BEST_FRIEND_QUESTIONS_DECK;
     return (
-      <DeckExperience
-        key={`${activeDeckStorageId}-${deckLaunchCount}`}
-        deck={activeDeck}
-        storageDeckId={activeDeckStorageId}
-        isFreshCopy={isFreshDeckCopy}
-        onCreateOwnCopy={handleCreateOwnDeckCopy}
-        onBackToCatalogue={handleBackToCatalogue}
-        onBackHome={handleGoHome}
-      />
+      <>
+        <DeckExperience
+          key={`${activeDeckStorageId}-${deckLaunchCount}`}
+          deck={activeDeck}
+          storageDeckId={activeDeckStorageId}
+          isFreshCopy={isFreshDeckCopy}
+          initialStateOverride={
+            cloudOverrideContent
+              ? parseDeckState(JSON.stringify(cloudOverrideContent), activeDeck)
+              : undefined
+          }
+          onPersistState={(next) =>
+            scheduleCloudSync(next as unknown as Record<string, unknown>, next.title)
+          }
+          shareButton={renderShareButton()}
+          onCreateOwnCopy={handleCreateOwnDeckCopy}
+          onBackToCatalogue={handleBack}
+          onBackHome={handleGoHome}
+        />
+        <ShareModal
+          open={shareModalOpen}
+          onClose={() => setShareModalOpen(false)}
+          creation={activeCloudCreation}
+          onUpdatedCreation={(updated) => setActiveCloudCreation(updated)}
+          onEnsureSaved={handleEnsureCurrentSaved}
+        />
+      </>
     );
   }
 
@@ -702,79 +1496,188 @@ export default function App() {
   if (!isReadOnlyShared && view === 'quiz') {
     const activeQuiz = getQuizTemplateById(activeExpId) ?? HOW_WELL_DO_YOU_KNOW_ME_QUIZ;
     return (
-      <QuizExperience
-        key={`${activeExpStorageId}-${deckLaunchCount}`}
-        template={activeQuiz}
-        storageId={activeExpStorageId || activeQuiz.id}
-        isFreshCopy={isFreshExpCopy}
-        onCreateOwnCopy={(newId, tplId) => handleLaunchFreshCopy('quiz', 'quizzes', newId, tplId)}
-        onBackToCatalogue={handleBackToCatalogue}
-      />
+      <>
+        <QuizExperience
+          key={`${activeExpStorageId}-${deckLaunchCount}`}
+          template={activeQuiz}
+          storageId={activeExpStorageId || activeQuiz.id}
+          isFreshCopy={isFreshExpCopy}
+          initialConfigOverride={
+            cloudOverrideContent
+              ? parseQuizConfig(cloudOverrideContent, activeQuiz)
+              : undefined
+          }
+          onPersistConfig={(next) =>
+            scheduleCloudSync(next as unknown as Record<string, unknown>, next.title)
+          }
+          shareButton={renderShareButton()}
+          onCreateOwnCopy={(newId, tplId) => handleLaunchFreshCopy('quiz', 'quizzes', newId, tplId)}
+          onBackToCatalogue={handleBack}
+        />
+        <ShareModal
+          open={shareModalOpen}
+          onClose={() => setShareModalOpen(false)}
+          creation={activeCloudCreation}
+          onUpdatedCreation={(updated) => setActiveCloudCreation(updated)}
+          onEnsureSaved={handleEnsureCurrentSaved}
+        />
+      </>
     );
   }
 
   // 3c. Letters — Open When...
   if (!isReadOnlyShared && view === 'open-when') {
     return (
-      <OpenWhenExperience
-        key={`${activeExpStorageId}-${deckLaunchCount}`}
-        storageId={activeExpStorageId || 'open-when'}
-        isFreshCopy={isFreshExpCopy}
-        onCreateOwnCopy={(newId) => handleLaunchFreshCopy('open-when', 'letters', newId)}
-        onBackToCatalogue={handleBackToCatalogue}
-      />
+      <>
+        <OpenWhenExperience
+          key={`${activeExpStorageId}-${deckLaunchCount}`}
+          storageId={activeExpStorageId || 'open-when'}
+          isFreshCopy={isFreshExpCopy}
+          initialConfigOverride={
+            cloudOverrideContent
+              ? (cloudOverrideContent as unknown as SavedOpenWhenConfig)
+              : undefined
+          }
+          onPersistConfig={(next) =>
+            scheduleCloudSync(next as unknown as Record<string, unknown>, next.title)
+          }
+          shareButton={renderShareButton()}
+          onCreateOwnCopy={(newId) => handleLaunchFreshCopy('open-when', 'letters', newId)}
+          onBackToCatalogue={handleBack}
+        />
+        <ShareModal
+          open={shareModalOpen}
+          onClose={() => setShareModalOpen(false)}
+          creation={activeCloudCreation}
+          onUpdatedCreation={(updated) => setActiveCloudCreation(updated)}
+          onEnsureSaved={handleEnsureCurrentSaved}
+        />
+      </>
     );
   }
 
   // 3d. Letters — A Letter for You
   if (!isReadOnlyShared && view === 'letter-for-you') {
     return (
-      <LetterForYouExperience
-        key={`${activeExpStorageId}-${deckLaunchCount}`}
-        storageId={activeExpStorageId || 'a-letter-for-you'}
-        isFreshCopy={isFreshExpCopy}
-        onCreateOwnCopy={(newId) => handleLaunchFreshCopy('letter-for-you', 'letters', newId)}
-        onBackToCatalogue={handleBackToCatalogue}
-      />
+      <>
+        <LetterForYouExperience
+          key={`${activeExpStorageId}-${deckLaunchCount}`}
+          storageId={activeExpStorageId || 'a-letter-for-you'}
+          isFreshCopy={isFreshExpCopy}
+          initialConfigOverride={
+            cloudOverrideContent
+              ? (cloudOverrideContent as unknown as SavedLetterConfig)
+              : undefined
+          }
+          onPersistConfig={(next) =>
+            scheduleCloudSync(next as unknown as Record<string, unknown>, next.envelopeLabel)
+          }
+          shareButton={renderShareButton()}
+          onCreateOwnCopy={(newId) => handleLaunchFreshCopy('letter-for-you', 'letters', newId)}
+          onBackToCatalogue={handleBack}
+        />
+        <ShareModal
+          open={shareModalOpen}
+          onClose={() => setShareModalOpen(false)}
+          creation={activeCloudCreation}
+          onUpdatedCreation={(updated) => setActiveCloudCreation(updated)}
+          onEnsureSaved={handleEnsureCurrentSaved}
+        />
+      </>
     );
   }
 
   // 3e. Scrapbooks — Our Memories
   if (!isReadOnlyShared && view === 'scrapbook') {
     return (
-      <ScrapbookExperience
-        key={`${activeExpStorageId}-${deckLaunchCount}`}
-        storageId={activeExpStorageId || 'our-memories'}
-        isFreshCopy={isFreshExpCopy}
-        onCreateOwnCopy={(newId) => handleLaunchFreshCopy('scrapbook', 'scrapbooks', newId)}
-        onBackToCatalogue={handleBackToCatalogue}
-      />
+      <>
+        <ScrapbookExperience
+          key={`${activeExpStorageId}-${deckLaunchCount}`}
+          storageId={activeExpStorageId || 'our-memories'}
+          isFreshCopy={isFreshExpCopy}
+          initialConfigOverride={
+            cloudOverrideContent
+              ? (cloudOverrideContent as unknown as SavedScrapbookConfig)
+              : undefined
+          }
+          onPersistConfig={(next) =>
+            scheduleCloudSync(next as unknown as Record<string, unknown>, next.title)
+          }
+          onUploadPhotoFile={handleUploadScrapbookPhoto}
+          shareButton={renderShareButton()}
+          onCreateOwnCopy={(newId) => handleLaunchFreshCopy('scrapbook', 'scrapbooks', newId)}
+          onBackToCatalogue={handleBack}
+        />
+        <ShareModal
+          open={shareModalOpen}
+          onClose={() => setShareModalOpen(false)}
+          creation={activeCloudCreation}
+          onUpdatedCreation={(updated) => setActiveCloudCreation(updated)}
+          onEnsureSaved={handleEnsureCurrentSaved}
+        />
+      </>
     );
   }
 
   // 3f. Surprises — Reasons Why You're Special
   if (!isReadOnlyShared && view === 'reasons') {
     return (
-      <ReasonsExperience
-        key={`${activeExpStorageId}-${deckLaunchCount}`}
-        storageId={activeExpStorageId || 'reasons-why-youre-special'}
-        isFreshCopy={isFreshExpCopy}
-        onCreateOwnCopy={(newId) => handleLaunchFreshCopy('reasons', 'surprises', newId)}
-        onBackToCatalogue={handleBackToCatalogue}
-      />
+      <>
+        <ReasonsExperience
+          key={`${activeExpStorageId}-${deckLaunchCount}`}
+          storageId={activeExpStorageId || 'reasons-why-youre-special'}
+          isFreshCopy={isFreshExpCopy}
+          initialConfigOverride={
+            cloudOverrideContent
+              ? (cloudOverrideContent as unknown as SavedReasonsConfig)
+              : undefined
+          }
+          onPersistConfig={(next) =>
+            scheduleCloudSync(next as unknown as Record<string, unknown>, next.title)
+          }
+          shareButton={renderShareButton()}
+          onCreateOwnCopy={(newId) => handleLaunchFreshCopy('reasons', 'surprises', newId)}
+          onBackToCatalogue={handleBack}
+        />
+        <ShareModal
+          open={shareModalOpen}
+          onClose={() => setShareModalOpen(false)}
+          creation={activeCloudCreation}
+          onUpdatedCreation={(updated) => setActiveCloudCreation(updated)}
+          onEnsureSaved={handleEnsureCurrentSaved}
+        />
+      </>
     );
   }
 
   // 3g. Surprises — Mystery Gift Box
   if (!isReadOnlyShared && view === 'gift-box') {
     return (
-      <GiftBoxExperience
-        key={`${activeExpStorageId}-${deckLaunchCount}`}
-        storageId={activeExpStorageId || 'mystery-gift-box'}
-        isFreshCopy={isFreshExpCopy}
-        onCreateOwnCopy={(newId) => handleLaunchFreshCopy('gift-box', 'surprises', newId)}
-        onBackToCatalogue={handleBackToCatalogue}
-      />
+      <>
+        <GiftBoxExperience
+          key={`${activeExpStorageId}-${deckLaunchCount}`}
+          storageId={activeExpStorageId || 'mystery-gift-box'}
+          isFreshCopy={isFreshExpCopy}
+          initialConfigOverride={
+            cloudOverrideContent
+              ? (cloudOverrideContent as unknown as SavedGiftBoxConfig)
+              : undefined
+          }
+          onPersistConfig={(next) =>
+            scheduleCloudSync(next as unknown as Record<string, unknown>, next.title)
+          }
+          shareButton={renderShareButton()}
+          onCreateOwnCopy={(newId) => handleLaunchFreshCopy('gift-box', 'surprises', newId)}
+          onBackToCatalogue={handleBack}
+        />
+        <ShareModal
+          open={shareModalOpen}
+          onClose={() => setShareModalOpen(false)}
+          creation={activeCloudCreation}
+          onUpdatedCreation={(updated) => setActiveCloudCreation(updated)}
+          onEnsureSaved={handleEnsureCurrentSaved}
+        />
+      </>
     );
   }
 
@@ -784,19 +1687,41 @@ export default function App() {
       ? activeExpId
       : 'birthday-card';
     return (
-      <OccasionCardExperience
-        key={`${activeExpStorageId}-${deckLaunchCount}`}
-        cardId={safeCardId}
-        storageId={activeExpStorageId || safeCardId}
-        isFreshCopy={isFreshExpCopy}
-        onCreateOwnCopy={(newId, cId) => handleLaunchFreshCopy('occasion-card', 'cards', newId, cId)}
-        onBackToCatalogue={handleBackToCatalogue}
-      />
+      <>
+        <OccasionCardExperience
+          key={`${activeExpStorageId}-${deckLaunchCount}`}
+          cardId={safeCardId}
+          storageId={activeExpStorageId || safeCardId}
+          isFreshCopy={isFreshExpCopy}
+          initialConfigOverride={
+            cloudOverrideContent
+              ? (cloudOverrideContent as unknown as OccasionCardData)
+              : undefined
+          }
+          onPersistConfig={(next) =>
+            scheduleCloudSync(next as unknown as Record<string, unknown>, next.headline)
+          }
+          shareButton={renderShareButton()}
+          onCreateOwnCopy={(newId, cId) => handleLaunchFreshCopy('occasion-card', 'cards', newId, cId)}
+          onBackToCatalogue={handleBack}
+        />
+        <ShareModal
+          open={shareModalOpen}
+          onClose={() => setShareModalOpen(false)}
+          creation={activeCloudCreation}
+          onUpdatedCreation={(updated) => setActiveCloudCreation(updated)}
+          onEnsureSaved={handleEnsureCurrentSaved}
+        />
+      </>
     );
   }
 
   // 4. Existing Best Friend Card Experience — Directly Editable In-Place
-  const config = isReadOnlyShared ? (sharedCardConfig ?? DEFAULT_EXPERIENCE) : cardConfig;
+  const config = isReadOnlyShared
+    ? (sharedCardConfig ??
+      (activeShareSnapshot?.content as unknown as ExperienceConfig | undefined) ??
+      DEFAULT_EXPERIENCE)
+    : cardConfig;
   const activeSceneTab: JourneyStage | 'scrapbook' =
     stage === 'card' && scrapbookRevealed ? 'scrapbook' : stage;
 
@@ -818,19 +1743,21 @@ export default function App() {
             data-editor-top-bar="true"
             className="sticky top-0 z-40 w-full bg-[#FBF8F1]/90 backdrop-blur-sm border-b border-[#2E2925]/8 px-3 sm:px-5 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 flex flex-col items-center gap-2"
           >
-            <div className="relative w-full max-w-5xl min-h-[44px] flex items-center justify-between gap-2">
-              {/* Left: Arrow-only back button to Catalogue */}
-              <button
-                type="button"
-                onClick={handleBackToCatalogue}
-                aria-label="Back to catalogue"
-                className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-full bg-[#FFFDF8] border border-[#2E2925]/10 text-[#5C534B] hover:text-[#2E2925] hover:bg-[#F4EFE4] transition-colors shadow-2xs shrink-0"
-              >
-                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              </button>
+            <div className="w-full max-w-5xl grid grid-cols-[1fr_auto_1fr] items-start gap-2">
+              {/* Left: Arrow-only back button returning to previous step/screen */}
+              <div className="justify-self-start pt-0.5">
+                <button
+                  type="button"
+                  onClick={handleBestFriendCardBack}
+                  aria-label="Back"
+                  className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] rounded-full bg-[#FFFDF8] border border-[#2E2925]/10 text-[#5C534B] hover:text-[#2E2925] hover:bg-[#F4EFE4] transition-colors shadow-2xs shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
 
-              {/* Center: Clear Edit | Preview Mode Toggle (true centred regardless of right status pill) */}
-              <div className="absolute left-1/2 -translate-x-1/2 flex items-center">
+              {/* Center: Edit | Preview Toggle */}
+              <div className="justify-self-center pt-0.5">
                 <div
                   role="group"
                   aria-label="Editor mode"
@@ -840,7 +1767,7 @@ export default function App() {
                     type="button"
                     aria-pressed={effectiveEditorMode === 'edit'}
                     onClick={() => handleSwitchEditorMode('edit')}
-                    className={`inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
+                    className={`inline-flex items-center gap-1 sm:gap-1.5 min-h-[32px] sm:min-h-[34px] px-2.5 sm:px-3.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
                       effectiveEditorMode === 'edit'
                         ? 'bg-[#2E2925] text-[#FFFDF8]'
                         : 'text-[#5C534B] hover:text-[#2E2925]'
@@ -853,7 +1780,7 @@ export default function App() {
                     type="button"
                     aria-pressed={effectiveEditorMode === 'preview'}
                     onClick={() => handleSwitchEditorMode('preview')}
-                    className={`inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
+                    className={`inline-flex items-center gap-1 sm:gap-1.5 min-h-[32px] sm:min-h-[34px] px-2.5 sm:px-3.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
                       effectiveEditorMode === 'preview'
                         ? 'bg-[#2E2925] text-[#FFFDF8]'
                         : 'text-[#5C534B] hover:text-[#2E2925]'
@@ -865,54 +1792,58 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Right: Edit-mode Undo/Redo controls & subtle desktop save feedback (hidden in Preview) */}
-              <div className="min-w-[44px] flex justify-end items-center gap-2 shrink-0">
-                {effectiveEditorMode === 'edit' && (
-                  <>
-                    {saveState !== 'idle' && (
-                      <span
-                        role="status"
-                        className="hidden md:inline-flex items-center min-h-[34px] px-3 rounded-full bg-[#FFFDF8] border border-[#2E2925]/8 text-[11px] text-[#645B53] whitespace-nowrap"
-                      >
-                        {saveState === 'saving' ? 'Saving…' : 'Saved'}
-                      </span>
-                    )}
-                    <UndoRedoControls
-                      canUndo={canUndoCard}
-                      canRedo={canRedoCard}
-                      onUndo={handleUndoCard}
-                      onRedo={handleRedoCard}
-                    />
-                  </>
-                )}
+              {/* Right: Undo/Redo in BOTH Edit and Preview modes with Share centered directly underneath */}
+              <div className="justify-self-end flex flex-col items-center gap-1.5 w-[82px] sm:w-[88px] shrink-0">
+                <UndoRedoControls
+                  canUndo={canUndoCard}
+                  canRedo={canRedoCard}
+                  onUndo={handleUndoCard}
+                  onRedo={handleRedoCard}
+                />
+                <div className="w-full flex items-center justify-center">
+                  {renderShareButton()}
+                </div>
               </div>
             </div>
 
-            {/* Edit-Mode Only: Quiet Scene Switcher so creators can jump directly to any scene */}
-            {effectiveEditorMode === 'edit' && (
-              <nav
-                aria-label="Jump to scene to edit"
-                className="max-w-full overflow-x-auto flex items-center gap-1 p-1 rounded-full bg-[#FFFDF8] border border-[#2E2925]/10 shadow-2xs"
-              >
-                {SCENE_TABS.map((tab) => {
-                  const isActive = activeSceneTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => handleJumpScene(tab.id)}
-                      aria-current={isActive ? 'step' : undefined}
-                      className={`min-h-[32px] px-3 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                        isActive
-                          ? 'bg-[#EFE7DA] text-[#2E2925]'
-                          : 'text-[#645B53] hover:text-[#2E2925]'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </nav>
+            {/* Scene switcher (Edit mode only) + quiet sync status when active */}
+            {(effectiveEditorMode === 'edit' || (user && isEmailVerified && cloudSaveState !== 'idle')) && (
+              <div className="w-full max-w-5xl flex flex-wrap items-center justify-center gap-2 pt-0.5">
+                {effectiveEditorMode === 'edit' && (
+                  <nav
+                    aria-label="Jump to scene to edit"
+                    className="max-w-full overflow-x-auto flex items-center gap-1 p-1 rounded-full bg-[#FFFDF8] border border-[#2E2925]/10 shadow-2xs"
+                  >
+                    {SCENE_TABS.map((tab) => {
+                      const isActive = activeSceneTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => handleJumpScene(tab.id)}
+                          aria-current={isActive ? 'step' : undefined}
+                          className={`min-h-[32px] px-3 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                            isActive
+                              ? 'bg-[#EFE7DA] text-[#2E2925]'
+                              : 'text-[#645B53] hover:text-[#2E2925]'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </nav>
+                )}
+                {renderSyncPill()}
+                {effectiveEditorMode === 'edit' && saveState !== 'idle' && !user && (
+                  <span
+                    role="status"
+                    className="inline-flex items-center min-h-[26px] px-2.5 rounded-full bg-[#FFFDF8] border border-[#2E2925]/8 text-[11px] text-[#645B53] whitespace-nowrap"
+                  >
+                    {saveState === 'saving' ? 'Saving…' : 'Saved'}
+                  </span>
+                )}
+              </div>
             )}
           </header>
         )}
@@ -1017,6 +1948,14 @@ export default function App() {
         <PhotoLightbox
           photo={activePhoto}
           onClose={() => setActivePhoto(null)}
+        />
+
+        <ShareModal
+          open={shareModalOpen}
+          onClose={() => setShareModalOpen(false)}
+          creation={activeCloudCreation}
+          onUpdatedCreation={(updated) => setActiveCloudCreation(updated)}
+          onEnsureSaved={handleEnsureCurrentSaved}
         />
       </main>
     </InlineEditorProvider>

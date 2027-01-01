@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUpDown,
   Palette,
   Plus,
   RotateCcw,
@@ -21,15 +22,21 @@ import {
 import { getWhiskerPalette, TapeTone } from '../data/palettes';
 import { moveItem } from '../data/instanceStorage';
 import { EditorMode, InlineEditorProvider } from './InlineEditorContext';
-import { TapeTonePicker } from './InlineEditable';
+import { EditableText, TapeTonePicker } from './InlineEditable';
+import { useBackHandler } from '../utils/backNavigation';
 import { useExperienceHistory } from '../hooks/useExperienceHistory';
-import { ExperienceChrome, SimplePopover } from './ExperienceChrome';
+import { ExperienceChrome, PRIVACY_MESSAGE, SimplePopover } from './ExperienceChrome';
 import { MochiCharacter } from './Characters';
 import { WhiskerPageEnding } from './WhiskerPageEnding';
+import { WalletReorderSheet } from './WalletReorderSheet';
 
 interface ReasonsExperienceProps {
   storageId: string;
   isFreshCopy?: boolean;
+  readOnlyRecipient?: boolean;
+  initialConfigOverride?: SavedReasonsConfig;
+  onPersistConfig?: (next: SavedReasonsConfig) => void;
+  shareButton?: React.ReactNode;
   onCreateOwnCopy: (newInstanceId: string) => void;
   onBackToCatalogue: () => void;
 }
@@ -37,19 +44,32 @@ interface ReasonsExperienceProps {
 export const ReasonsExperience: React.FC<ReasonsExperienceProps> = ({
   storageId,
   isFreshCopy = false,
+  readOnlyRecipient = false,
+  initialConfigOverride,
+  onPersistConfig,
+  shareButton,
   onCreateOwnCopy,
   onBackToCatalogue,
 }) => {
-  const [mode, setMode] = useState<EditorMode>(isFreshCopy ? 'edit' : 'preview');
-  const [initialConfig] = useState<SavedReasonsConfig>(() => loadReasonsConfig(storageId));
+  const [mode, setMode] = useState<EditorMode>(
+    readOnlyRecipient ? 'preview' : isFreshCopy ? 'edit' : 'preview'
+  );
+  const [initialConfig] = useState<SavedReasonsConfig>(
+    () => initialConfigOverride ?? loadReasonsConfig(storageId)
+  );
   const [progress, setProgress] = useState<ReasonsProgress>(() =>
-    loadReasonsProgress(storageId)
+    readOnlyRecipient ? { revealedCount: 0 } : loadReasonsProgress(storageId)
   );
   const [openPaletteId, setOpenPaletteId] = useState<string | null>(null);
+  const [reorderOpen, setReorderOpen] = useState(false);
 
   const persistConfig = useCallback(
-    (next: SavedReasonsConfig) => saveReasonsConfig(storageId, next),
-    [storageId]
+    (next: SavedReasonsConfig) => {
+      if (readOnlyRecipient) return;
+      saveReasonsConfig(storageId, next);
+      onPersistConfig?.(next);
+    },
+    [readOnlyRecipient, storageId, onPersistConfig]
   );
 
   const {
@@ -61,7 +81,7 @@ export const ReasonsExperience: React.FC<ReasonsExperienceProps> = ({
     redo,
     commitGroup,
   } = useExperienceHistory<SavedReasonsConfig>(`reasons:${storageId}`, initialConfig, {
-    enabled: true,
+    enabled: !readOnlyRecipient,
     onPersist: persistConfig,
   });
 
@@ -124,6 +144,21 @@ export const ReasonsExperience: React.FC<ReasonsExperienceProps> = ({
     onCreateOwnCopy(newId);
   };
 
+  const handleTopBack = (): boolean => {
+    if (reorderOpen) {
+      setReorderOpen(false);
+      return true;
+    }
+    if (mode === 'preview' && progress.revealedCount > 0) {
+      updateProg({ revealedCount: Math.max(0, progress.revealedCount - 1) });
+      return true;
+    }
+    onBackToCatalogue();
+    return true;
+  };
+
+  useBackHandler(handleTopBack, true);
+
   return (
     <InlineEditorProvider mode={mode} onSelectionChange={commitGroup}>
       <div className="min-h-[100dvh] w-full bg-[#FBF8F1] text-[#2E2925] flex flex-col relative overflow-x-clip">
@@ -136,58 +171,61 @@ export const ReasonsExperience: React.FC<ReasonsExperienceProps> = ({
             setOpenPaletteId(null);
             setMode(next);
           }}
-          onBack={onBackToCatalogue}
+          onBack={handleTopBack}
           canUndo={canUndo}
           canRedo={canRedo}
           onUndo={undo}
           onRedo={redo}
+          readOnly={readOnlyRecipient}
+          rightSlot={shareButton}
         />
 
         <main className="relative z-10 flex-1 w-full max-w-2xl mx-auto px-5 sm:px-8 py-8 sm:py-12 flex flex-col items-center">
-          <div className="text-center max-w-lg mb-8">
-            <p
-              className="text-xl text-[#8C8278]"
+          <div className="text-center max-w-lg w-full mb-8 space-y-1">
+            <EditableText
+              id="rs-eyebrow"
+              as="p"
+              label="Label"
+              placeholder="Add a short label"
+              maxLength={60}
+              value={config.eyebrow}
+              onChange={(next) =>
+                updateConfig((prev) => ({ ...prev, eyebrow: next }), {
+                  groupKey: 'rs-eyebrow',
+                })
+              }
+              className="text-xl text-[#8C8278] text-center"
               style={{ fontFamily: 'var(--font-handwritten)' }}
-            >
-              {config.eyebrow}
-            </p>
-            {mode === 'edit' ? (
-              <>
-                <input
-                  type="text"
-                  value={config.title}
-                  onChange={(e) =>
-                    updateConfig((prev) => ({ ...prev, title: e.target.value }), {
-                      groupKey: 'rs-title',
-                    })
-                  }
-                  className="mt-1 w-full text-center bg-transparent text-3xl sm:text-4xl font-medium border-b border-dashed border-[#2E2925]/20 pb-1 focus:outline-none"
-                  style={{ fontFamily: 'var(--font-serif-story)' }}
-                />
-                <input
-                  type="text"
-                  value={config.subtitle}
-                  onChange={(e) =>
-                    updateConfig((prev) => ({ ...prev, subtitle: e.target.value }), {
-                      groupKey: 'rs-sub',
-                    })
-                  }
-                  className="mt-2.5 w-full text-center bg-transparent text-sm text-[#645B53] border-b border-dashed border-[#2E2925]/15 pb-1 focus:outline-none"
-                />
-              </>
-            ) : (
-              <>
-                <h1
-                  className="mt-1 text-3xl sm:text-4xl font-medium tracking-tight"
-                  style={{ fontFamily: 'var(--font-serif-story)' }}
-                >
-                  {config.title}
-                </h1>
-                <p className="mt-2.5 text-sm sm:text-base text-[#645B53] leading-relaxed">
-                  {config.subtitle}
-                </p>
-              </>
-            )}
+            />
+            <EditableText
+              id="rs-title"
+              as="h1"
+              label="Experience title"
+              maxLength={120}
+              value={config.title}
+              onChange={(next) =>
+                updateConfig((prev) => ({ ...prev, title: next }), {
+                  groupKey: 'rs-title',
+                })
+              }
+              className="text-3xl sm:text-4xl font-medium tracking-tight text-center"
+              style={{ fontFamily: 'var(--font-serif-story)' }}
+            />
+            <EditableText
+              id="rs-subtitle"
+              as="p"
+              multiline
+              label="Introduction"
+              placeholder="Add a short introduction"
+              maxLength={220}
+              value={config.subtitle}
+              onChange={(next) =>
+                updateConfig((prev) => ({ ...prev, subtitle: next }), {
+                  groupKey: 'rs-sub',
+                })
+              }
+              className="mt-1.5 text-sm sm:text-base text-[#645B53] leading-relaxed text-center"
+            />
           </div>
 
           {mode === 'edit' ? (
@@ -249,27 +287,7 @@ export const ReasonsExperience: React.FC<ReasonsExperienceProps> = ({
                       style={{ fontFamily: 'var(--font-serif-story)', color: pal.text }}
                     />
 
-                    <div className="mt-3 pt-2.5 border-t flex items-center justify-between text-xs text-[#645B53]" style={{ borderColor: pal.border }}>
-                      <div className="flex items-center gap-4">
-                        <button
-                          type="button"
-                          disabled={idx === 0}
-                          onClick={() => handleMoveSlip(idx, -1)}
-                          className="inline-flex items-center gap-1 disabled:opacity-35 hover:text-[#2E2925]"
-                        >
-                          <ArrowLeft className="w-3 h-3" aria-hidden="true" />
-                          <span>Earlier</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={idx >= config.slips.length - 1}
-                          onClick={() => handleMoveSlip(idx, 1)}
-                          className="inline-flex items-center gap-1 disabled:opacity-35 hover:text-[#2E2925]"
-                        >
-                          <span>Later</span>
-                          <ArrowRight className="w-3 h-3" aria-hidden="true" />
-                        </button>
-                      </div>
+                    <div className="mt-3 pt-2.5 border-t flex items-center justify-end text-xs text-[#645B53]" style={{ borderColor: pal.border }}>
                       {config.slips.length > 1 && (
                         <button
                           type="button"
@@ -285,16 +303,82 @@ export const ReasonsExperience: React.FC<ReasonsExperienceProps> = ({
                 );
               })}
 
-              <div className="pt-2 flex justify-center">
-                <button
-                  type="button"
-                  onClick={handleAddSlip}
-                  className="inline-flex items-center gap-2 min-h-[44px] px-5 rounded-full bg-[#2E2925] text-[#FFFDF8] text-sm font-medium hover:bg-[#413A34]"
-                >
-                  <Plus className="w-4 h-4" aria-hidden="true" />
-                  <span>Add paper slip</span>
-                </button>
+              <div className="pt-2 flex flex-col items-center gap-5">
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleAddSlip}
+                    className="inline-flex items-center gap-2 min-h-[44px] px-5 rounded-full bg-[#2E2925] text-[#FFFDF8] text-sm font-medium hover:bg-[#413A34]"
+                  >
+                    <Plus className="w-4 h-4" aria-hidden="true" />
+                    <span>Add paper slip</span>
+                  </button>
+                  {config.slips.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setReorderOpen(true)}
+                      className="inline-flex items-center gap-2 min-h-[44px] px-5 rounded-full border border-[#2E2925]/15 bg-[#FFFDF8] text-sm font-medium text-[#2E2925] hover:bg-[#F4EFE4]"
+                    >
+                      <ArrowUpDown className="w-4 h-4" aria-hidden="true" />
+                      <span>Reorder</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="w-full max-w-md pt-4 text-center space-y-1.5">
+                  <EditableText
+                    id="rs-completion-heading"
+                    as="h2"
+                    label="Closing heading"
+                    maxLength={120}
+                    value={config.completionHeading}
+                    onChange={(next) =>
+                      updateConfig(
+                        (prev) => ({ ...prev, completionHeading: next }),
+                        { groupKey: 'rs-comp-head' }
+                      )
+                    }
+                    className="text-2xl font-medium text-center"
+                    style={{ fontFamily: 'var(--font-serif-story)' }}
+                  />
+                  <EditableText
+                    id="rs-completion-message"
+                    as="p"
+                    multiline
+                    label="Closing message"
+                    maxLength={280}
+                    value={config.completionMessage}
+                    onChange={(next) =>
+                      updateConfig(
+                        (prev) => ({ ...prev, completionMessage: next }),
+                        { groupKey: 'rs-comp-msg' }
+                      )
+                    }
+                    className="text-sm text-[#645B53] text-center leading-relaxed"
+                  />
+                </div>
               </div>
+              <WalletReorderSheet
+                open={reorderOpen}
+                title="Reorder"
+                items={config.slips.map((s) => ({
+                  id: s.id,
+                  kicker: s.label,
+                  title: s.text,
+                  tone: s.tone,
+                }))}
+                onCancel={() => setReorderOpen(false)}
+                onDone={(orderedIds) => {
+                  updateConfig((prev) => {
+                    const map = new Map(prev.slips.map((s) => [s.id, s]));
+                    const next = orderedIds
+                      .map((id) => map.get(id))
+                      .filter((s): s is ReasonSlip => Boolean(s));
+                    return next.length === prev.slips.length ? { ...prev, slips: next } : prev;
+                  });
+                  setReorderOpen(false);
+                }}
+              />
             </section>
           ) : (
             /* PREVIEW MODE: interactive jar + one unfolded slip at a time */
@@ -476,6 +560,7 @@ export const ReasonsExperience: React.FC<ReasonsExperienceProps> = ({
                       <span>Refill the jar</span>
                     </button>
                   </div>
+                  <p className="mt-4 text-[11px] text-[#8C8278]">{PRIVACY_MESSAGE}</p>
                 </div>
               )}
             </section>

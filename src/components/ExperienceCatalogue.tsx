@@ -58,7 +58,7 @@ export const ExperienceCatalogue: React.FC<ExperienceCatalogueProps> = ({
           <button
             type="button"
             onClick={onBackHome}
-            aria-label="Back to home"
+            aria-label="Back"
             className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] -ml-2 rounded-full text-[#5C534B] hover:text-[#2E2925] hover:bg-[#F2ECE1] transition-colors shrink-0"
           >
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />
@@ -171,9 +171,6 @@ export const ExperienceCatalogue: React.FC<ExperienceCatalogueProps> = ({
                           <span>Create</span>
                           <ArrowRight className="w-4 h-4" aria-hidden="true" />
                         </button>
-                        <span className="text-xs font-medium text-[#4E6B53] whitespace-nowrap">
-                          Ready now
-                        </span>
                       </>
                     ) : (
                       <>

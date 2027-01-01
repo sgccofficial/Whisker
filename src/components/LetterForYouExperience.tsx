@@ -12,15 +12,20 @@ import {
 } from '../data/letterStorage';
 import { getWhiskerPalette, TapeTone } from '../data/palettes';
 import { EditorMode, InlineEditorProvider } from './InlineEditorContext';
-import { TapeTonePicker } from './InlineEditable';
+import { EditableText, TapeTonePicker } from './InlineEditable';
+import { useBackHandler } from '../utils/backNavigation';
 import { useExperienceHistory } from '../hooks/useExperienceHistory';
-import { ExperienceChrome, SimplePopover } from './ExperienceChrome';
+import { ExperienceChrome, PRIVACY_MESSAGE, SimplePopover } from './ExperienceChrome';
 import { MochiCharacter } from './Characters';
 import { WhiskerPageEnding } from './WhiskerPageEnding';
 
 interface LetterForYouExperienceProps {
   storageId: string;
   isFreshCopy?: boolean;
+  readOnlyRecipient?: boolean;
+  initialConfigOverride?: SavedLetterConfig;
+  onPersistConfig?: (next: SavedLetterConfig) => void;
+  shareButton?: React.ReactNode;
   onCreateOwnCopy: (newInstanceId: string) => void;
   onBackToCatalogue: () => void;
 }
@@ -28,17 +33,31 @@ interface LetterForYouExperienceProps {
 export const LetterForYouExperience: React.FC<LetterForYouExperienceProps> = ({
   storageId,
   isFreshCopy = false,
+  readOnlyRecipient = false,
+  initialConfigOverride,
+  onPersistConfig,
+  shareButton,
   onCreateOwnCopy,
   onBackToCatalogue,
 }) => {
-  const [mode, setMode] = useState<EditorMode>(isFreshCopy ? 'edit' : 'preview');
-  const [initialConfig] = useState<SavedLetterConfig>(() => loadLetterConfig(storageId));
-  const [progress, setProgress] = useState<LetterProgress>(() => loadLetterProgress(storageId));
+  const [mode, setMode] = useState<EditorMode>(
+    readOnlyRecipient ? 'preview' : isFreshCopy ? 'edit' : 'preview'
+  );
+  const [initialConfig] = useState<SavedLetterConfig>(
+    () => initialConfigOverride ?? loadLetterConfig(storageId)
+  );
+  const [progress, setProgress] = useState<LetterProgress>(() =>
+    readOnlyRecipient ? { opened: false, finished: false } : loadLetterProgress(storageId)
+  );
   const [paletteOpen, setPaletteOpen] = useState(false);
 
   const persistConfig = useCallback(
-    (next: SavedLetterConfig) => saveLetterConfig(storageId, next),
-    [storageId]
+    (next: SavedLetterConfig) => {
+      if (readOnlyRecipient) return;
+      saveLetterConfig(storageId, next);
+      onPersistConfig?.(next);
+    },
+    [readOnlyRecipient, storageId, onPersistConfig]
   );
 
   const {
@@ -50,7 +69,7 @@ export const LetterForYouExperience: React.FC<LetterForYouExperienceProps> = ({
     redo,
     commitGroup,
   } = useExperienceHistory<SavedLetterConfig>(`letter:${storageId}`, initialConfig, {
-    enabled: true,
+    enabled: !readOnlyRecipient,
     onPersist: persistConfig,
   });
 
@@ -92,6 +111,17 @@ export const LetterForYouExperience: React.FC<LetterForYouExperienceProps> = ({
     onCreateOwnCopy(newId);
   };
 
+  const handleTopBack = (): boolean => {
+    if (mode === 'preview' && progress.opened) {
+      updateProg({ ...progress, opened: false });
+      return true;
+    }
+    onBackToCatalogue();
+    return true;
+  };
+
+  useBackHandler(handleTopBack, true);
+
   return (
     <InlineEditorProvider mode={mode} onSelectionChange={commitGroup}>
       <div className="min-h-[100dvh] w-full bg-[#FBF8F1] text-[#2E2925] flex flex-col relative overflow-x-clip">
@@ -104,11 +134,13 @@ export const LetterForYouExperience: React.FC<LetterForYouExperienceProps> = ({
             setPaletteOpen(false);
             setMode(next);
           }}
-          onBack={onBackToCatalogue}
+          onBack={handleTopBack}
           canUndo={canUndo}
           canRedo={canRedo}
           onUndo={undo}
           onRedo={redo}
+          readOnly={readOnlyRecipient}
+          rightSlot={shareButton}
         />
 
         <main className="relative z-10 flex-1 w-full max-w-2xl mx-auto px-5 sm:px-8 py-10 sm:py-14 flex flex-col items-center justify-center">
@@ -183,7 +215,7 @@ export const LetterForYouExperience: React.FC<LetterForYouExperienceProps> = ({
                   Tap the wax seal to unfold your letter.
                 </p>
                 <p className="mt-2 text-[11px] text-[#8C8278]">
-                  Saved locally in this browser.
+                  {PRIVACY_MESSAGE}
                 </p>
               </motion.section>
             ) : (
@@ -198,29 +230,33 @@ export const LetterForYouExperience: React.FC<LetterForYouExperienceProps> = ({
                 {mode === 'edit' && (
                   <div className="mb-4 flex items-center justify-between gap-3">
                     <div className="flex flex-col sm:flex-row gap-2 sm:gap-4 flex-1 min-w-0">
-                      <input
-                        type="text"
+                      <EditableText
+                        id="letter-env-label"
+                        as="span"
+                        label="Envelope title"
+                        placeholder="Envelope title"
+                        maxLength={80}
                         value={config.envelopeLabel}
-                        onChange={(e) =>
-                          updateConfig((prev) => ({ ...prev, envelopeLabel: e.target.value }), {
+                        onChange={(next) =>
+                          updateConfig((prev) => ({ ...prev, envelopeLabel: next }), {
                             groupKey: 'letter-env-label',
                           })
                         }
-                        placeholder="Envelope title"
-                        aria-label="Envelope title"
-                        className="bg-transparent text-xs text-[#645B53] border-b border-dashed border-[#2E2925]/20 pb-0.5 focus:outline-none"
+                        className="text-xs text-[#645B53]"
                       />
-                      <input
-                        type="text"
+                      <EditableText
+                        id="letter-to-label"
+                        as="span"
+                        label="Addressed to"
+                        placeholder="Addressed to"
+                        maxLength={80}
                         value={config.toLabel}
-                        onChange={(e) =>
-                          updateConfig((prev) => ({ ...prev, toLabel: e.target.value }), {
+                        onChange={(next) =>
+                          updateConfig((prev) => ({ ...prev, toLabel: next }), {
                             groupKey: 'letter-to-label',
                           })
                         }
-                        placeholder="Addressed to"
-                        aria-label="Addressed to"
-                        className="bg-transparent text-xs text-[#645B53] border-b border-dashed border-[#2E2925]/20 pb-0.5 focus:outline-none"
+                        className="text-xs text-[#645B53]"
                       />
                     </div>
                     <div className="relative shrink-0">
@@ -264,33 +300,23 @@ export const LetterForYouExperience: React.FC<LetterForYouExperienceProps> = ({
                   />
 
                   <div className="flex items-start justify-between gap-4">
-                    {mode === 'edit' ? (
-                      <input
-                        type="text"
-                        value={config.salutation}
-                        onChange={(e) =>
-                          updateConfig((prev) => ({ ...prev, salutation: e.target.value }), {
-                            groupKey: 'letter-sal',
-                          })
-                        }
-                        aria-label="Salutation"
-                        className="bg-transparent text-3xl sm:text-4xl border-b border-dashed border-[#2E2925]/20 focus:outline-none w-full"
-                        style={{
-                          fontFamily: 'var(--font-handwritten)',
-                          color: palette.accent,
-                        }}
-                      />
-                    ) : (
-                      <h1
-                        className="text-3xl sm:text-4xl"
-                        style={{
-                          fontFamily: 'var(--font-handwritten)',
-                          color: palette.accent,
-                        }}
-                      >
-                        {config.salutation}
-                      </h1>
-                    )}
+                    <EditableText
+                      id="letter-salutation"
+                      as="h1"
+                      label="Salutation"
+                      maxLength={100}
+                      value={config.salutation}
+                      onChange={(next) =>
+                        updateConfig((prev) => ({ ...prev, salutation: next }), {
+                          groupKey: 'letter-sal',
+                        })
+                      }
+                      className="text-3xl sm:text-4xl"
+                      style={{
+                        fontFamily: 'var(--font-handwritten)',
+                        color: palette.accent,
+                      }}
+                    />
                   </div>
 
                   {mode === 'edit' ? (
@@ -372,70 +398,60 @@ export const LetterForYouExperience: React.FC<LetterForYouExperienceProps> = ({
 
                   {/* Sign-off */}
                   <div className="mt-10 pt-6 border-t" style={{ borderColor: palette.border }}>
-                    {mode === 'edit' ? (
-                      <div className="flex flex-col items-end gap-2">
-                        <input
-                          type="text"
+                    <div className="flex flex-col items-end gap-1">
+                      <div className="w-full max-w-[240px]">
+                        <EditableText
+                          id="letter-signoff"
+                          as="p"
+                          label="Closing line"
+                          maxLength={80}
                           value={config.signOff}
-                          onChange={(e) =>
-                            updateConfig((prev) => ({ ...prev, signOff: e.target.value }), {
+                          onChange={(next) =>
+                            updateConfig((prev) => ({ ...prev, signOff: next }), {
                               groupKey: 'letter-signoff',
                             })
                           }
-                          aria-label="Closing line"
-                          className="bg-transparent text-right text-sm text-[#645B53] border-b border-dashed border-[#2E2925]/20 focus:outline-none w-56"
+                          className="text-right text-sm text-[#645B53]"
                         />
-                        <input
-                          type="text"
+                      </div>
+                      <div className="w-full max-w-[240px]">
+                        <EditableText
+                          id="letter-sender"
+                          as="p"
+                          label="Your name"
+                          maxLength={80}
                           value={config.senderName}
-                          onChange={(e) =>
-                            updateConfig((prev) => ({ ...prev, senderName: e.target.value }), {
+                          onChange={(next) =>
+                            updateConfig((prev) => ({ ...prev, senderName: next }), {
                               groupKey: 'letter-sender',
                             })
                           }
-                          aria-label="Your name"
-                          className="bg-transparent text-right text-3xl border-b border-dashed border-[#2E2925]/20 focus:outline-none w-56"
+                          className="text-right text-3xl sm:text-4xl"
                           style={{
                             fontFamily: 'var(--font-handwritten)',
                             color: palette.accent,
                           }}
                         />
-                        <input
-                          type="text"
+                      </div>
+                    </div>
+                    {(config.postscript.trim() || mode === 'edit') && (
+                      <div className="mt-6">
+                        <EditableText
+                          id="letter-postscript"
+                          as="p"
+                          label="Postscript"
+                          placeholder="Optional P.S. note..."
+                          maxLength={220}
                           value={config.postscript}
-                          onChange={(e) =>
-                            updateConfig((prev) => ({ ...prev, postscript: e.target.value }), {
+                          onChange={(next) =>
+                            updateConfig((prev) => ({ ...prev, postscript: next }), {
                               groupKey: 'letter-ps',
                             })
                           }
-                          aria-label="Postscript"
-                          placeholder="Optional P.S. note..."
-                          className="mt-3 bg-transparent text-sm italic text-[#7B7167] border-b border-dashed border-[#2E2925]/15 focus:outline-none w-full"
+                          className="text-sm italic text-[#6B6158]"
+                          style={{ fontFamily: 'var(--font-serif-story)' }}
                         />
                       </div>
-                    ) : (
-                      <>
-                        <div className="text-right">
-                          <p className="text-sm text-[#645B53]">{config.signOff}</p>
-                          <p
-                            className="mt-1 text-3xl sm:text-4xl"
-                            style={{
-                              fontFamily: 'var(--font-handwritten)',
-                              color: palette.accent,
-                            }}
-                          >
-                            {config.senderName}
-                          </p>
-                        </div>
-                        {config.postscript.trim() && (
-                          <p
-                            className="mt-6 text-sm italic text-[#6B6158]"
-                            style={{ fontFamily: 'var(--font-serif-story)' }}
-                          >
-                            {config.postscript}
-                          </p>
-                        )}
-                      </>
                     )}
                   </div>
                 </article>

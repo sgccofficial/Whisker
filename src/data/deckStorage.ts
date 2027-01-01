@@ -31,9 +31,12 @@ export type DeckCreatorAnswers = DeckParticipantAnswers;
 
 export interface SavedDeckState {
   title: string;
+  introMessage: string;
   recipientNote: string;
   completionHeading: string;
   completionMessage: string;
+  compareHeading: string;
+  compareDescription: string;
   participants: [string, string];
   cards: DeckCardItem[];
   creatorAnswers: DeckCreatorAnswers;
@@ -79,9 +82,12 @@ export function createEmptyPlayProgress(): DeckPlayProgress {
 export function createDefaultSavedDeckState(deck: DeckTemplateContent): SavedDeckState {
   return {
     title: deck.title,
+    introMessage: deck.subtitle,
     recipientNote: '',
     completionHeading: deck.completionHeading,
     completionMessage: deck.completionMessage,
+    compareHeading: 'Compare Choices',
+    compareDescription: 'See where your answers lined up—card by card.',
     participants: deck.defaultParticipants
       ? [deck.defaultParticipants[0], deck.defaultParticipants[1]]
       : ['You', 'Me'],
@@ -234,6 +240,9 @@ export function parseDeckState(rawJson: string | null, deck: DeckTemplateContent
 
     return {
       title: clampString(parsed.title, defaults.title, 80) || defaults.title,
+      introMessage:
+        clampString(parsed.introMessage, defaults.introMessage, 240) ||
+        defaults.introMessage,
       recipientNote: clampString(parsed.recipientNote, '', 90),
       completionHeading:
         clampString(parsed.completionHeading, defaults.completionHeading, 120) ||
@@ -241,6 +250,12 @@ export function parseDeckState(rawJson: string | null, deck: DeckTemplateContent
       completionMessage:
         clampString(parsed.completionMessage, defaults.completionMessage, 280) ||
         defaults.completionMessage,
+      compareHeading:
+        clampString(parsed.compareHeading, defaults.compareHeading, 80) ||
+        defaults.compareHeading,
+      compareDescription:
+        clampString(parsed.compareDescription, defaults.compareDescription, 220) ||
+        defaults.compareDescription,
       participants,
       cards: validCards,
       creatorAnswers: sanitizeParticipantAnswers(parsed.creatorAnswers),

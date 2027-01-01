@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUpDown,
   Gift,
   Palette,
   Plus,
@@ -22,15 +23,28 @@ import {
 import { getWhiskerPalette, TapeTone } from '../data/palettes';
 import { moveItem } from '../data/instanceStorage';
 import { EditorMode, InlineEditorProvider } from './InlineEditorContext';
-import { TapeTonePicker } from './InlineEditable';
+import { EditableText, TapeTonePicker } from './InlineEditable';
+import { useBackHandler } from '../utils/backNavigation';
 import { useExperienceHistory } from '../hooks/useExperienceHistory';
-import { ExperienceChrome, SimplePopover } from './ExperienceChrome';
+import { ExperienceChrome, PRIVACY_MESSAGE, SimplePopover } from './ExperienceChrome';
 import { MochiCharacter } from './Characters';
 import { WhiskerPageEnding } from './WhiskerPageEnding';
+import { WalletReorderSheet } from './WalletReorderSheet';
+import { WhiskerSelect } from './WhiskerSelect';
+
+const LAYER_KIND_OPTIONS = [
+  { value: 'note', label: 'Note' },
+  { value: 'voucher', label: 'Voucher' },
+  { value: 'memory', label: 'Promise' },
+];
 
 interface GiftBoxExperienceProps {
   storageId: string;
   isFreshCopy?: boolean;
+  readOnlyRecipient?: boolean;
+  initialConfigOverride?: SavedGiftBoxConfig;
+  onPersistConfig?: (next: SavedGiftBoxConfig) => void;
+  shareButton?: React.ReactNode;
   onCreateOwnCopy: (newInstanceId: string) => void;
   onBackToCatalogue: () => void;
 }
@@ -38,19 +52,32 @@ interface GiftBoxExperienceProps {
 export const GiftBoxExperience: React.FC<GiftBoxExperienceProps> = ({
   storageId,
   isFreshCopy = false,
+  readOnlyRecipient = false,
+  initialConfigOverride,
+  onPersistConfig,
+  shareButton,
   onCreateOwnCopy,
   onBackToCatalogue,
 }) => {
-  const [mode, setMode] = useState<EditorMode>(isFreshCopy ? 'edit' : 'preview');
-  const [initialConfig] = useState<SavedGiftBoxConfig>(() => loadGiftBoxConfig(storageId));
+  const [mode, setMode] = useState<EditorMode>(
+    readOnlyRecipient ? 'preview' : isFreshCopy ? 'edit' : 'preview'
+  );
+  const [initialConfig] = useState<SavedGiftBoxConfig>(
+    () => initialConfigOverride ?? loadGiftBoxConfig(storageId)
+  );
   const [progress, setProgress] = useState<GiftBoxProgress>(() =>
-    loadGiftBoxProgress(storageId)
+    readOnlyRecipient ? { step: 'wrapped', revealedCount: 0 } : loadGiftBoxProgress(storageId)
   );
   const [openPaletteId, setOpenPaletteId] = useState<string | null>(null);
+  const [reorderOpen, setReorderOpen] = useState(false);
 
   const persistConfig = useCallback(
-    (next: SavedGiftBoxConfig) => saveGiftBoxConfig(storageId, next),
-    [storageId]
+    (next: SavedGiftBoxConfig) => {
+      if (readOnlyRecipient) return;
+      saveGiftBoxConfig(storageId, next);
+      onPersistConfig?.(next);
+    },
+    [readOnlyRecipient, storageId, onPersistConfig]
   );
 
   const {
@@ -62,7 +89,7 @@ export const GiftBoxExperience: React.FC<GiftBoxExperienceProps> = ({
     redo,
     commitGroup,
   } = useExperienceHistory<SavedGiftBoxConfig>(`giftbox:${storageId}`, initialConfig, {
-    enabled: true,
+    enabled: !readOnlyRecipient,
     onPersist: persistConfig,
   });
 
@@ -125,6 +152,25 @@ export const GiftBoxExperience: React.FC<GiftBoxExperienceProps> = ({
       ? config.layers[activeRevealCount - 1]
       : null;
 
+  const handleTopBack = (): boolean => {
+    if (reorderOpen) {
+      setReorderOpen(false);
+      return true;
+    }
+    if (mode === 'preview' && progress.step === 'open') {
+      if (progress.revealedCount > 1) {
+        updateProg({ step: 'open', revealedCount: progress.revealedCount - 1 });
+        return true;
+      }
+      updateProg({ step: 'wrapped', revealedCount: 0 });
+      return true;
+    }
+    onBackToCatalogue();
+    return true;
+  };
+
+  useBackHandler(handleTopBack, true);
+
   return (
     <InlineEditorProvider mode={mode} onSelectionChange={commitGroup}>
       <div className="min-h-[100dvh] w-full bg-[#FBF8F1] text-[#2E2925] flex flex-col relative overflow-x-clip">
@@ -137,56 +183,61 @@ export const GiftBoxExperience: React.FC<GiftBoxExperienceProps> = ({
             setOpenPaletteId(null);
             setMode(next);
           }}
-          onBack={onBackToCatalogue}
+          onBack={handleTopBack}
           canUndo={canUndo}
           canRedo={canRedo}
           onUndo={undo}
           onRedo={redo}
+          readOnly={readOnlyRecipient}
+          rightSlot={shareButton}
         />
 
         <main className="relative z-10 flex-1 w-full max-w-2xl mx-auto px-5 sm:px-8 py-8 sm:py-12 flex flex-col items-center justify-center">
-          <div className="text-center max-w-lg mb-7">
-            <p
-              className="text-xl text-[#8C8278]"
+          <div className="text-center max-w-lg w-full mb-7 space-y-1">
+            <EditableText
+              id="gb-eyebrow"
+              as="p"
+              label="Label"
+              placeholder="Add a short label"
+              maxLength={60}
+              value={config.eyebrow}
+              onChange={(next) =>
+                updateConfig((prev) => ({ ...prev, eyebrow: next }), {
+                  groupKey: 'gb-eyebrow',
+                })
+              }
+              className="text-xl text-[#8C8278] text-center"
               style={{ fontFamily: 'var(--font-handwritten)' }}
-            >
-              {config.eyebrow}
-            </p>
-            {mode === 'edit' ? (
-              <>
-                <input
-                  type="text"
-                  value={config.title}
-                  onChange={(e) =>
-                    updateConfig((prev) => ({ ...prev, title: e.target.value }), {
-                      groupKey: 'gb-title',
-                    })
-                  }
-                  className="mt-1 w-full text-center bg-transparent text-3xl sm:text-4xl font-medium border-b border-dashed border-[#2E2925]/20 pb-1 focus:outline-none"
-                  style={{ fontFamily: 'var(--font-serif-story)' }}
-                />
-                <input
-                  type="text"
-                  value={config.subtitle}
-                  onChange={(e) =>
-                    updateConfig((prev) => ({ ...prev, subtitle: e.target.value }), {
-                      groupKey: 'gb-sub',
-                    })
-                  }
-                  className="mt-2.5 w-full text-center bg-transparent text-sm text-[#645B53] border-b border-dashed border-[#2E2925]/15 pb-1 focus:outline-none"
-                />
-              </>
-            ) : (
-              <>
-                <h1
-                  className="mt-1 text-3xl sm:text-4xl font-medium tracking-tight"
-                  style={{ fontFamily: 'var(--font-serif-story)' }}
-                >
-                  {config.title}
-                </h1>
-                <p className="mt-2.5 text-sm sm:text-base text-[#645B53]">{config.subtitle}</p>
-              </>
-            )}
+            />
+            <EditableText
+              id="gb-title"
+              as="h1"
+              label="Gift box title"
+              maxLength={120}
+              value={config.title}
+              onChange={(next) =>
+                updateConfig((prev) => ({ ...prev, title: next }), {
+                  groupKey: 'gb-title',
+                })
+              }
+              className="text-3xl sm:text-4xl font-medium tracking-tight text-center"
+              style={{ fontFamily: 'var(--font-serif-story)' }}
+            />
+            <EditableText
+              id="gb-subtitle"
+              as="p"
+              multiline
+              label="Opening instructions"
+              placeholder="Add opening instructions"
+              maxLength={220}
+              value={config.subtitle}
+              onChange={(next) =>
+                updateConfig((prev) => ({ ...prev, subtitle: next }), {
+                  groupKey: 'gb-sub',
+                })
+              }
+              className="mt-1.5 text-sm sm:text-base text-[#645B53] text-center"
+            />
           </div>
 
           {mode === 'edit' ? (
@@ -264,20 +315,18 @@ export const GiftBoxExperience: React.FC<GiftBoxExperienceProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <select
+                        <WhiskerSelect
+                          variant="pill"
+                          ariaLabel="Keepsake type"
                           value={layer.kind}
-                          onChange={(e) =>
+                          onChange={(next) =>
                             patchLayer(layer.id, {
-                              kind: e.target.value as GiftBoxLayer['kind'],
+                              kind: next as GiftBoxLayer['kind'],
                             })
                           }
-                          aria-label="Keepsake type"
-                          className="rounded-lg bg-[#FFFDF8] border border-[#2E2925]/12 px-2 py-1 text-[11px] font-medium text-[#5C534B]"
-                        >
-                          <option value="note">Note</option>
-                          <option value="voucher">Voucher</option>
-                          <option value="memory">Promise</option>
-                        </select>
+                          options={LAYER_KIND_OPTIONS}
+                          className="min-h-[34px] px-3 text-[11px]"
+                        />
                         <input
                           type="text"
                           value={layer.label}
@@ -337,27 +386,7 @@ export const GiftBoxExperience: React.FC<GiftBoxExperienceProps> = ({
                       style={{ color: pal.text }}
                     />
 
-                    <div className="pt-2 border-t flex items-center justify-between text-xs text-[#645B53]" style={{ borderColor: pal.border }}>
-                      <div className="flex items-center gap-4">
-                        <button
-                          type="button"
-                          disabled={idx === 0}
-                          onClick={() => handleMoveLayer(idx, -1)}
-                          className="inline-flex items-center gap-1 disabled:opacity-35 hover:text-[#2E2925]"
-                        >
-                          <ArrowLeft className="w-3 h-3" aria-hidden="true" />
-                          <span>Earlier</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={idx >= config.layers.length - 1}
-                          onClick={() => handleMoveLayer(idx, 1)}
-                          className="inline-flex items-center gap-1 disabled:opacity-35 hover:text-[#2E2925]"
-                        >
-                          <span>Later</span>
-                          <ArrowRight className="w-3 h-3" aria-hidden="true" />
-                        </button>
-                      </div>
+                    <div className="pt-2 border-t flex items-center justify-end text-xs text-[#645B53]" style={{ borderColor: pal.border }}>
                       {config.layers.length > 1 && (
                         <button
                           type="button"
@@ -373,16 +402,82 @@ export const GiftBoxExperience: React.FC<GiftBoxExperienceProps> = ({
                 );
               })}
 
-              <div className="flex justify-center pt-1">
-                <button
-                  type="button"
-                  onClick={handleAddLayer}
-                  className="inline-flex items-center gap-2 min-h-[44px] px-5 rounded-full bg-[#2E2925] text-[#FFFDF8] text-sm font-medium hover:bg-[#413A34]"
-                >
-                  <Plus className="w-4 h-4" aria-hidden="true" />
-                  <span>Add keepsake layer</span>
-                </button>
+              <div className="flex flex-col items-center gap-5 pt-1">
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleAddLayer}
+                    className="inline-flex items-center gap-2 min-h-[44px] px-5 rounded-full bg-[#2E2925] text-[#FFFDF8] text-sm font-medium hover:bg-[#413A34]"
+                  >
+                    <Plus className="w-4 h-4" aria-hidden="true" />
+                    <span>Add keepsake layer</span>
+                  </button>
+                  {config.layers.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setReorderOpen(true)}
+                      className="inline-flex items-center gap-2 min-h-[44px] px-5 rounded-full border border-[#2E2925]/15 bg-[#FFFDF8] text-sm font-medium text-[#2E2925] hover:bg-[#F4EFE4]"
+                    >
+                      <ArrowUpDown className="w-4 h-4" aria-hidden="true" />
+                      <span>Reorder</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="w-full max-w-md pt-4 text-center space-y-1.5">
+                  <EditableText
+                    id="gb-final-message"
+                    as="p"
+                    multiline
+                    label="Final message"
+                    maxLength={280}
+                    value={config.finalMessage}
+                    onChange={(next) =>
+                      updateConfig((prev) => ({ ...prev, finalMessage: next }), {
+                        groupKey: 'gb-final-msg',
+                      })
+                    }
+                    className="text-sm text-[#2E2925] text-center leading-relaxed"
+                  />
+                  <EditableText
+                    id="gb-sender-name"
+                    as="p"
+                    label="Sign-off name"
+                    placeholder="Your name"
+                    maxLength={80}
+                    value={config.senderName}
+                    onChange={(next) =>
+                      updateConfig((prev) => ({ ...prev, senderName: next }), {
+                        groupKey: 'gb-sender',
+                      })
+                    }
+                    className="text-2xl text-[#9E5B5B] text-center"
+                    style={{ fontFamily: 'var(--font-handwritten)' }}
+                  />
+                </div>
               </div>
+              <WalletReorderSheet
+                open={reorderOpen}
+                title="Reorder"
+                items={config.layers.map((l) => ({
+                  id: l.id,
+                  kicker: l.label,
+                  title: l.title,
+                  secondary: l.detail,
+                  tone: l.tone,
+                }))}
+                onCancel={() => setReorderOpen(false)}
+                onDone={(orderedIds) => {
+                  updateConfig((prev) => {
+                    const map = new Map(prev.layers.map((l) => [l.id, l]));
+                    const next = orderedIds
+                      .map((id) => map.get(id))
+                      .filter((l): l is GiftBoxLayer => Boolean(l));
+                    return next.length === prev.layers.length ? { ...prev, layers: next } : prev;
+                  });
+                  setReorderOpen(false);
+                }}
+              />
             </section>
           ) : (
             /* PREVIEW MODE: Genuine multi-step unwrap ritual */
@@ -637,6 +732,7 @@ export const GiftBoxExperience: React.FC<GiftBoxExperienceProps> = ({
                       <span>Re-wrap gift box</span>
                     </button>
                   </div>
+                  <p className="mt-4 text-[11px] text-[#8C8278]">{PRIVACY_MESSAGE}</p>
                 </motion.section>
               )}
             </AnimatePresence>

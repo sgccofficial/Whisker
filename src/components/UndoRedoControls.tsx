@@ -9,7 +9,9 @@ interface UndoRedoControlsProps {
 }
 
 /**
- * Compact Edit-mode Undo / Redo icon buttons shared across all card experiences.
+ * Compact, fixed-dimension Undo / Redo pill shared across all experiences for
+ * creators in both Edit and Preview modes. Dimensions match the Share pill
+ * positioned directly underneath for precise alignment.
  */
 export const UndoRedoControls: React.FC<UndoRedoControlsProps> = ({
   canUndo,
@@ -21,7 +23,7 @@ export const UndoRedoControls: React.FC<UndoRedoControlsProps> = ({
     <div
       role="group"
       aria-label="History controls"
-      className="inline-flex items-center p-0.5 rounded-full bg-[#FFFDF8] border border-[#2E2925]/12 shadow-2xs shrink-0"
+      className="w-[82px] h-[38px] sm:w-[88px] sm:h-[40px] grid grid-cols-2 items-center p-0.5 rounded-full bg-[#FFFDF8] border border-[#2E2925]/12 shadow-2xs shrink-0"
     >
       <button
         type="button"
@@ -29,7 +31,7 @@ export const UndoRedoControls: React.FC<UndoRedoControlsProps> = ({
         disabled={!canUndo}
         aria-label="Undo"
         title="Undo"
-        className="inline-flex items-center justify-center w-10 h-10 sm:w-10 sm:h-10 rounded-full text-[#2E2925] hover:bg-[#F4EFE4] active:bg-[#EFE7DA] disabled:text-[#8C8278] disabled:opacity-35 disabled:hover:bg-transparent disabled:cursor-not-allowed transition-colors"
+        className="w-full h-full inline-flex items-center justify-center rounded-full text-[#2E2925] hover:bg-[#F4EFE4] active:bg-[#EFE7DA] disabled:text-[#8C8278] disabled:opacity-35 disabled:hover:bg-transparent disabled:cursor-not-allowed transition-colors"
       >
         <Undo2 className="w-4 h-4" aria-hidden="true" />
       </button>
@@ -39,7 +41,7 @@ export const UndoRedoControls: React.FC<UndoRedoControlsProps> = ({
         disabled={!canRedo}
         aria-label="Redo"
         title="Redo"
-        className="inline-flex items-center justify-center w-10 h-10 sm:w-10 sm:h-10 rounded-full text-[#2E2925] hover:bg-[#F4EFE4] active:bg-[#EFE7DA] disabled:text-[#8C8278] disabled:opacity-35 disabled:hover:bg-transparent disabled:cursor-not-allowed transition-colors"
+        className="w-full h-full inline-flex items-center justify-center rounded-full text-[#2E2925] hover:bg-[#F4EFE4] active:bg-[#EFE7DA] disabled:text-[#8C8278] disabled:opacity-35 disabled:hover:bg-transparent disabled:cursor-not-allowed transition-colors"
       >
         <Redo2 className="w-4 h-4" aria-hidden="true" />
       </button>

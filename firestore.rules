@@ -12,6 +12,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidShareId(id) {
+      return id is string && id.size() >= 12 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -24,10 +28,372 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
     function isVerifiedUser() {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isValidExperienceType(t) {
+      return t in [
+        'best-friend-card',
+        'occasion-card',
+        'deck',
+        'quiz',
+        'open-when',
+        'letter-for-you',
+        'scrapbook',
+        'reasons',
+        'gift-box'
+      ];
+    }
+
+    function isValidUsername(u) {
+      return u is string && u.size() >= 3 && u.size() <= 15 && u.matches('^[A-Za-z0-9_.]{3,15}$');
+    }
+
+    function isValidUsernameLower(u) {
+      return u is string && u.size() >= 3 && u.size() <= 15 && u.matches('^[a-z0-9_.]{3,15}$');
+    }
+
+    // --- 1. Private User Profile (PII isolated) ---
+    function isValidUserProfile(data, userId) {
+      return data is map
+        && data.keys().hasAll(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'username',
+          'usernameLower',
+          'photoURL',
+          'dateOfBirth',
+          'age',
+          'gender',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() <= 120
+        && (!('username' in data) || data.username == '' || isValidUsername(data.username))
+        && (!('usernameLower' in data) || data.usernameLower == '' || isValidUsernameLower(data.usernameLower))
+        && (!('username' in data) || !('usernameLower' in data) || data.username.lower() == data.usernameLower)
+        && data.photoURL is string && data.photoURL.size() <= 1000
+        && (!('dateOfBirth' in data) || (data.dateOfBirth is string && data.dateOfBirth.size() <= 10 && data.dateOfBirth.matches('^(|\\d{4}-\\d{2}-\\d{2})$')))
+        && (!('age' in data) || data.age == null || (data.age is int && data.age >= 0 && data.age <= 130))
+        && (!('gender' in data) || (data.gender is string && data.gender.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && !('age' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'email',
+          'displayName',
+          'username',
+          'usernameLower',
+          'photoURL',
+          'dateOfBirth',
+          'gender',
+          'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    // --- 1a. Separate Compressed User Avatar (isolated from profile fields) ---
+    function isValidUserAvatar(data, userId) {
+      return data is map
+        && data.keys().hasAll(['uid', 'dataUrl', 'mimeType', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'dataUrl', 'mimeType', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId
+        && data.mimeType is string && data.mimeType in ['image/webp', 'image/jpeg', 'image/png']
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 16
+        && data.dataUrl.size() <= 45000
+        && data.dataUrl.matches('^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /userAvatars/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserAvatar(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserAvatar(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'dataUrl',
+          'mimeType',
+          'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    // --- 1b. Unique Case-Insensitive Username Reservations (ZERO PII) ---
+    match /usernames/{usernameLower} {
+      allow get: if isValidUsernameLower(usernameLower);
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidUsernameLower(usernameLower)
+        && incoming() is map
+        && incoming().keys().hasAll(['uid', 'usernameLower', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'usernameLower', 'createdAt', 'updatedAt'])
+        && incoming().uid is string && incoming().uid == request.auth.uid
+        && incoming().usernameLower is string && incoming().usernameLower == usernameLower
+        && incoming().createdAt is timestamp && incoming().createdAt == request.time
+        && incoming().updatedAt is timestamp && incoming().updatedAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isSignedIn()
+        && isValidUsernameLower(usernameLower)
+        && existing().uid == request.auth.uid;
+    }
+
+    // --- 2. Private User Creations ---
+    function isValidCreation(data) {
+      return data is map
+        && data.keys().hasAll([
+          'id',
+          'ownerId',
+          'experienceType',
+          'templateId',
+          'title',
+          'content',
+          'order',
+          'published',
+          'shareId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'experienceType',
+          'templateId',
+          'title',
+          'content',
+          'paletteConfig',
+          'creatorAnswers',
+          'order',
+          'published',
+          'shareId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidExperienceType(data.experienceType)
+        && data.templateId is string && data.templateId.size() >= 1 && data.templateId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.content is map
+        && (!('paletteConfig' in data) || data.paletteConfig is map)
+        && (!('creatorAnswers' in data) || data.creatorAnswers is map)
+        && data.order is int && data.order >= 0 && data.order <= 100000
+        && data.published is bool
+        && data.shareId is string && data.shareId.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /creations/{creationId} {
+      allow get: if isVerifiedUser()
+        && isValidId(creationId)
+        && (resource == null || existing().ownerId == request.auth.uid);
+
+      allow list: if isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(creationId)
+        && isValidCreation(incoming())
+        && incoming().id == creationId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(creationId)
+        && isValidCreation(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'content',
+          'paletteConfig',
+          'creatorAnswers',
+          'order',
+          'published',
+          'shareId',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(creationId)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // --- 3. Public Share Snapshots (active == true only; zero PII) ---
+    function isValidShare(data, shareId) {
+      return data is map
+        && data.keys().hasAll([
+          'shareId',
+          'creationId',
+          'ownerId',
+          'experienceType',
+          'templateId',
+          'title',
+          'content',
+          'active',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'shareId',
+          'creationId',
+          'ownerId',
+          'experienceType',
+          'templateId',
+          'title',
+          'content',
+          'creatorAnswers',
+          'active',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.shareId is string && data.shareId == shareId
+        && isValidId(data.creationId)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidExperienceType(data.experienceType)
+        && data.templateId is string && data.templateId.size() >= 1 && data.templateId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.content is map
+        && (!('creatorAnswers' in data) || data.creatorAnswers is map)
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShareResponse(data, shareId, responseId) {
+      return data is map
+        && data.keys().hasAll(['responseId', 'shareId', 'ownerId', 'answers', 'locked', 'submittedAt'])
+        && data.keys().hasOnly(['responseId', 'shareId', 'ownerId', 'answers', 'locked', 'submittedAt'])
+        && data.responseId is string && data.responseId == responseId
+        && data.shareId is string && data.shareId == shareId
+        && isValidId(data.ownerId)
+        && data.answers is map && data.answers.size() <= 150
+        && data.locked is bool && data.locked == true
+        && data.submittedAt is timestamp
+        && data.submittedAt == request.time;
+    }
+
+    match /shares/{shareId} {
+      // Recipients can only read active shares by exact unguessable shareId.
+      // Revoked/unpublished shares (active == false) are strictly inaccessible to non-owners.
+      allow get: if isValidShareId(shareId)
+        && (
+          (isVerifiedUser() && (resource == null || existing().ownerId == request.auth.uid))
+          || (resource != null && existing().active == true)
+        );
+
+      // Only the owning creator can list their own shares.
+      allow list: if isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidShareId(shareId)
+        && isValidShare(incoming(), shareId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidShareId(shareId)
+        && isValidShare(incoming(), shareId)
+        && existing().ownerId == request.auth.uid
+        && incoming().shareId == existing().shareId
+        && incoming().creationId == existing().creationId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'content',
+          'creatorAnswers',
+          'active',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidShareId(shareId)
+        && existing().ownerId == request.auth.uid;
+
+      // Separate subcollection for locked recipient responses
+      match /responses/{responseId} {
+        allow get: if isValidShareId(shareId)
+          && isValidId(responseId)
+          && (
+            (isVerifiedUser() && existing().ownerId == request.auth.uid)
+            || existing().locked == true
+          );
+
+        allow list: if isVerifiedUser()
+          && isValidShareId(shareId)
+          && existing().ownerId == request.auth.uid;
+
+        allow create: if isValidShareId(shareId)
+          && isValidId(responseId)
+          && isValidShareResponse(incoming(), shareId, responseId)
+          && exists(/databases/$(database)/documents/shares/$(shareId))
+          && get(/databases/$(database)/documents/shares/$(shareId)).data.active == true
+          && incoming().ownerId == get(/databases/$(database)/documents/shares/$(shareId)).data.ownerId;
+
+        // Permanently locked once submitted; prevents duplicate overwrites or tampering
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidShareId(shareId)
+          && isValidId(responseId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+
+    // --- 4. Legacy Gifts (backward compatibility for existing shared Best Friend Cards) ---
     function isValidPhoto(p) {
       return p is map
         && p.size() == 5
@@ -107,21 +473,17 @@ service cloud.firestore {
     }
 
     match /gifts/{giftId} {
-      // Anyone with the exact unique page ID can view read-only without signing in (zero PII stored)
       allow get: if isValidId(giftId);
 
-      // Verified creators may list only their own pages on the Whisker homepage
       allow list: if isVerifiedUser()
         && existing().ownerId == request.auth.uid;
 
-      // Only verified signed-in creators can create a page linked to their UID
       allow create: if isVerifiedUser()
         && isValidId(giftId)
         && isValidGift(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      // Only the verified owner can update mutable content fields on their page
       allow update: if isVerifiedUser()
         && isValidId(giftId)
         && isValidGift(incoming())
@@ -147,7 +509,6 @@ service cloud.firestore {
           'updatedAt'
         ]);
 
-      // Only the verified owner can delete their own page
       allow delete: if isVerifiedUser()
         && isValidId(giftId)
         && existing().ownerId == request.auth.uid;

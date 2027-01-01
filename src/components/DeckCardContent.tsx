@@ -775,11 +775,8 @@ export const DeckCompletionComparison: React.FC<DeckCompletionComparisonProps> =
         </p>
       </div>
 
-      {/* Honest local-storage notice when creator hasn't filled answers or responses are local */}
       <p className="mb-5 text-[11px] sm:text-xs text-[#8C8278] text-center leading-relaxed max-w-md mx-auto">
-        {yourAnsweredCount === 0
-          ? 'No creator answers were added yet. Switch to Edit mode to save yours on this device. Responses stay local to this browser and do not sync across devices.'
-          : 'Comparison reflects answers saved on this device. Deck responses are stored locally and do not sync across devices.'}
+        Your data stays private.
       </p>
 
       <div className="space-y-4">

@@ -1,97 +1,161 @@
 {
   "entities": {
-    "Gift": {
-      "title": "Whisker Page",
-      "description": "A personalized, interactive storybook page created and managed by a verified Whisker user.",
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private creator profile document isolated under /users/{userId}. Contains PII readable and writable strictly by the owning user.",
       "type": "object",
       "properties": {
-        "ownerId": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 15, "pattern": "^[A-Za-z0-9_.]{3,15}$" },
+        "usernameLower": { "type": "string", "minLength": 3, "maxLength": 15, "pattern": "^[a-z0-9_.]{3,15}$" },
+        "photoURL": { "type": "string", "maxLength": 1000 },
+        "dateOfBirth": { "type": "string", "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$", "maxLength": 10 },
+        "gender": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "photoURL", "createdAt", "updatedAt"]
+    },
+    "UserAvatar": {
+      "title": "User Avatar",
+      "description": "Compressed profile avatar stored separately under /userAvatars/{userId} so profile field edits do not re-bill image bytes.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dataUrl": {
           "type": "string",
-          "description": "Firebase Auth UID of the creator who owns and can update this page.",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "minLength": 16,
+          "maxLength": 45000,
+          "pattern": "^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$"
         },
-        "title": {
+        "mimeType": {
           "type": "string",
-          "description": "Display title shown on the Whisker homepage for this page.",
-          "minLength": 1,
-          "maxLength": 120
+          "enum": ["image/webp", "image/jpeg", "image/png"]
         },
-        "friendLabel": {
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "dataUrl", "mimeType", "createdAt", "updatedAt"]
+    },
+    "UsernameReservation": {
+      "title": "Username Reservation",
+      "description": "Case-insensitive unique username reservation keyed by usernameLower. Contains zero email or PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "usernameLower": { "type": "string", "minLength": 3, "maxLength": 15, "pattern": "^[a-z0-9_.]{3,15}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "usernameLower", "createdAt", "updatedAt"]
+    },
+    "Creation": {
+      "title": "Whisker Creation",
+      "description": "Private user-owned creation record storing structured content, palette config, ordering, and publish state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "experienceType": {
           "type": "string",
-          "description": "Welcome screen greeting line.",
-          "maxLength": 120
+          "enum": ["best-friend-card", "occasion-card", "deck", "quiz", "open-when", "letter-for-you", "scrapbook", "reasons", "gift-box"]
         },
-        "envelopeLabel": {
+        "templateId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "content": { "type": "object", "description": "Native structured content map matching the experience type." },
+        "paletteConfig": { "type": "object", "description": "Optional tone/palette preferences." },
+        "order": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "creatorAnswers": { "type": "object", "description": "Creator's own answers for comparison decks." },
+        "published": { "type": "boolean" },
+        "shareId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "experienceType",
+        "templateId",
+        "title",
+        "content",
+        "order",
+        "published",
+        "shareId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Share": {
+      "title": "Published Share Snapshot",
+      "description": "Publicly accessible read-only snapshot keyed by unguessable shareId. Strictly inaccessible when active is false. Zero creator PII stored.",
+      "type": "object",
+      "properties": {
+        "shareId": { "type": "string", "minLength": 12, "maxLength": 128 },
+        "creationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "experienceType": {
           "type": "string",
-          "description": "Handwritten label on the envelope.",
-          "maxLength": 120
+          "enum": ["best-friend-card", "occasion-card", "deck", "quiz", "open-when", "letter-for-you", "scrapbook", "reasons", "gift-box"]
         },
-        "openingLetter": {
-          "type": "string",
-          "description": "Opening card message inside the envelope.",
-          "maxLength": 2000
-        },
-        "scrapbookIntroKicker": {
-          "type": "string",
-          "description": "Small handwritten kicker above the first scrapbook spread.",
-          "maxLength": 120
-        },
-        "scrapbookIntroHeading": {
-          "type": "string",
-          "description": "Heading above the first scrapbook spread.",
-          "maxLength": 240
-        },
-        "mainReflection": {
-          "type": "string",
-          "description": "Main conversational reflection card prose.",
-          "maxLength": 3000
-        },
-        "secondNote": {
-          "type": "string",
-          "description": "Conversational side note beside the first Polaroid spread.",
-          "maxLength": 1000
-        },
-        "collageHeading": {
-          "type": "string",
-          "description": "Heading above the overlapping photo constellation.",
-          "maxLength": 240
-        },
-        "hiddenFlowerNote": {
-          "type": "string",
-          "description": "Short hidden message revealed when tapping the flower doodle.",
-          "maxLength": 300
-        },
-        "hiddenEnvelopeNote": {
-          "type": "string",
-          "description": "Short P.S. message revealed when tapping the hidden mini-envelope.",
-          "maxLength": 600
-        },
-        "endingText": {
-          "type": "string",
-          "description": "Newline-separated closing lines for the ending card.",
-          "maxLength": 1500
-        },
-        "endingSignOff": {
-          "type": "string",
-          "description": "Handwritten closing sign-off line.",
-          "maxLength": 200
-        },
-        "photos": {
-          "type": "array",
-          "description": "Fixed 6-slot list of Polaroid memory objects (id, src, caption, dateNote, memoryNote)."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Timestamp when the page was first created."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Timestamp when the page was last updated."
-        }
+        "templateId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "content": { "type": "object" },
+        "creatorAnswers": { "type": "object" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "shareId",
+        "creationId",
+        "ownerId",
+        "experienceType",
+        "templateId",
+        "title",
+        "content",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShareResponse": {
+      "title": "Locked Recipient Response",
+      "description": "Immutable recipient response submitted against an active share. Cannot alter creator content and locks permanently on creation.",
+      "type": "object",
+      "properties": {
+        "responseId": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "shareId": { "type": "string", "minLength": 12, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "answers": { "type": "object" },
+        "locked": { "type": "boolean" },
+        "submittedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["responseId", "shareId", "ownerId", "answers", "locked", "submittedAt"]
+    },
+    "Gift": {
+      "title": "Whisker Page (Legacy Share)",
+      "description": "Legacy shared Best Friend Card document preserved for backward compatibility.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "friendLabel": { "type": "string", "maxLength": 120 },
+        "envelopeLabel": { "type": "string", "maxLength": 120 },
+        "openingLetter": { "type": "string", "maxLength": 2000 },
+        "scrapbookIntroKicker": { "type": "string", "maxLength": 120 },
+        "scrapbookIntroHeading": { "type": "string", "maxLength": 240 },
+        "mainReflection": { "type": "string", "maxLength": 3000 },
+        "secondNote": { "type": "string", "maxLength": 1000 },
+        "collageHeading": { "type": "string", "maxLength": 240 },
+        "hiddenFlowerNote": { "type": "string", "maxLength": 300 },
+        "hiddenEnvelopeNote": { "type": "string", "maxLength": 600 },
+        "endingText": { "type": "string", "maxLength": 1500 },
+        "endingSignOff": { "type": "string", "maxLength": 200 },
+        "photos": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "ownerId",
@@ -115,9 +179,33 @@
     }
   },
   "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile (PII isolated). Strictly owner get/create/update/delete only."
+    },
+    "/userAvatars/{userId}": {
+      "schema": { "$ref": "#/entities/UserAvatar" },
+      "description": "Separate compressed profile avatar document. Strictly owner get/create/update/delete only; never listable."
+    },
+    "/usernames/{usernameLower}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Non-PII case-insensitive unique username reservations. Get by exact lowercase username only; never listable."
+    },
+    "/creations/{creationId}": {
+      "schema": { "$ref": "#/entities/Creation" },
+      "description": "Private user creations. List/get/create/update/delete restricted strictly to verified ownerId."
+    },
+    "/shares/{shareId}": {
+      "schema": { "$ref": "#/entities/Share" },
+      "description": "Public read-only snapshot when active == true. Never listable by non-owners."
+    },
+    "/shares/{shareId}/responses/{responseId}": {
+      "schema": { "$ref": "#/entities/ShareResponse" },
+      "description": "Recipient responses locked permanently on create (locked == true). Readable only by share owner."
+    },
     "/gifts/{giftId}": {
       "schema": { "$ref": "#/entities/Gift" },
-      "description": "Stores each Whisker storybook page document. Readable by single-doc get with exact ID; listable and writable only by its verified ownerId."
+      "description": "Legacy shared Best Friend Card documents."
     }
   }
 }

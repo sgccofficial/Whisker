@@ -15,17 +15,20 @@ interface ExperienceChromeProps {
   readOnly?: boolean;
   showWatermarkInPreview?: boolean;
   editSubBar?: React.ReactNode;
+  rightSlot?: React.ReactNode;
 }
 
 /**
  * Shared sticky header and understated preview watermark matching Whisker's
- * Best Friend Card and Deck experiences. Undo/Redo only renders in Edit mode.
+ * design system. Shows Undo/Redo with Share centered directly underneath in
+ * both Edit and Preview modes for creators, and hides all creator controls for
+ * read-only shared link recipients.
  */
 export const ExperienceChrome: React.FC<ExperienceChromeProps> = ({
   mode,
   onModeChange,
   onBack,
-  backLabel = 'Back to catalogue',
+  backLabel = 'Back',
   canUndo,
   canRedo,
   onUndo,
@@ -33,6 +36,7 @@ export const ExperienceChrome: React.FC<ExperienceChromeProps> = ({
   readOnly = false,
   showWatermarkInPreview = true,
   editSubBar,
+  rightSlot,
 }) => {
   return (
     <>
@@ -40,18 +44,20 @@ export const ExperienceChrome: React.FC<ExperienceChromeProps> = ({
         data-editor-top-bar="true"
         className="sticky top-0 z-40 w-full bg-[#FBF8F1]/92 backdrop-blur-sm border-b border-[#2E2925]/8 px-3 sm:px-5 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 flex flex-col items-center gap-2"
       >
-        <div className="relative w-full max-w-5xl min-h-[44px] flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={onBack}
-            aria-label={backLabel}
-            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-full bg-[#FFFDF8] border border-[#2E2925]/10 text-[#5C534B] hover:text-[#2E2925] hover:bg-[#F4EFE4] transition-colors shadow-2xs shrink-0"
-          >
-            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          </button>
+        <div className="w-full max-w-5xl grid grid-cols-[1fr_auto_1fr] items-start gap-2">
+          <div className="justify-self-start pt-0.5">
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label={backLabel}
+              className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] rounded-full bg-[#FFFDF8] border border-[#2E2925]/10 text-[#5C534B] hover:text-[#2E2925] hover:bg-[#F4EFE4] transition-colors shadow-2xs shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
 
-          {!readOnly && (
-            <div className="absolute left-1/2 -translate-x-1/2 flex items-center">
+          <div className="justify-self-center pt-0.5">
+            {!readOnly && (
               <div
                 role="group"
                 aria-label="Editor mode"
@@ -61,7 +67,7 @@ export const ExperienceChrome: React.FC<ExperienceChromeProps> = ({
                   type="button"
                   aria-pressed={mode === 'edit'}
                   onClick={() => onModeChange('edit')}
-                  className={`inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 min-h-[32px] sm:min-h-[34px] px-2.5 sm:px-3.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
                     mode === 'edit'
                       ? 'bg-[#2E2925] text-[#FFFDF8]'
                       : 'text-[#5C534B] hover:text-[#2E2925]'
@@ -74,7 +80,7 @@ export const ExperienceChrome: React.FC<ExperienceChromeProps> = ({
                   type="button"
                   aria-pressed={mode === 'preview'}
                   onClick={() => onModeChange('preview')}
-                  className={`inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 min-h-[32px] sm:min-h-[34px] px-2.5 sm:px-3.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
                     mode === 'preview'
                       ? 'bg-[#2E2925] text-[#FFFDF8]'
                       : 'text-[#5C534B] hover:text-[#2E2925]'
@@ -84,22 +90,33 @@ export const ExperienceChrome: React.FC<ExperienceChromeProps> = ({
                   <span>Preview</span>
                 </button>
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
-          <div className="min-w-[44px] flex justify-end items-center gap-2 shrink-0">
-            {!readOnly && mode === 'edit' && (
-              <UndoRedoControls
-                canUndo={canUndo}
-                canRedo={canRedo}
-                onUndo={onUndo}
-                onRedo={onRedo}
-              />
+          <div className="justify-self-end flex flex-col items-center gap-1.5 w-[82px] sm:w-[88px] shrink-0">
+            {!readOnly && (
+              <>
+                <UndoRedoControls
+                  canUndo={canUndo}
+                  canRedo={canRedo}
+                  onUndo={onUndo}
+                  onRedo={onRedo}
+                />
+                {rightSlot && (
+                  <div className="w-full flex items-center justify-center">
+                    {rightSlot}
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
 
-        {!readOnly && mode === 'edit' && editSubBar}
+        {!readOnly && mode === 'edit' && editSubBar && (
+          <div className="w-full max-w-5xl flex items-center justify-center pt-0.5">
+            {editSubBar}
+          </div>
+        )}
       </header>
 
       {showWatermarkInPreview && (mode === 'preview' || readOnly) && (
@@ -152,6 +169,8 @@ export const PaletteDotButton: React.FC<PalettePopoverButtonProps> = ({
   </button>
 );
 
+export const PRIVACY_MESSAGE = 'Your data stays private.';
+
 export const SimplePopover: React.FC<{
   onClose: () => void;
   className?: string;
@@ -184,5 +203,76 @@ export const SimplePopover: React.FC<{
     >
       {children}
     </div>
+  );
+};
+
+interface EditableTextFieldProps {
+  isEditMode: boolean;
+  value: string;
+  onChange: (next: string) => void;
+  as?: 'p' | 'h1' | 'h2' | 'h3' | 'span';
+  multiline?: boolean;
+  rows?: number;
+  maxLength?: number;
+  placeholder?: string;
+  ariaLabel: string;
+  className?: string;
+  style?: React.CSSProperties;
+}
+
+/**
+ * Reusable inline text field that renders identically to Preview typography
+ * and switches cleanly to a dashed-underline input/textarea in Edit mode.
+ */
+export const EditableTextField: React.FC<EditableTextFieldProps> = ({
+  isEditMode,
+  value,
+  onChange,
+  as = 'p',
+  multiline = false,
+  rows = 2,
+  maxLength = 600,
+  placeholder,
+  ariaLabel,
+  className = '',
+  style,
+}) => {
+  if (!isEditMode) {
+    const Tag = as;
+    return (
+      <Tag className={className} style={style}>
+        {value}
+      </Tag>
+    );
+  }
+
+  const editClasses = `${className} w-full bg-transparent border-b border-dashed border-[#2E2925]/22 focus:outline-none focus:border-[#2E2925]/55 transition-colors`;
+
+  if (multiline) {
+    return (
+      <textarea
+        value={value}
+        onChange={(e) => onChange(e.target.value.slice(0, maxLength))}
+        rows={rows}
+        maxLength={maxLength}
+        placeholder={placeholder}
+        aria-label={ariaLabel}
+        className={`${editClasses} resize-y`}
+        style={style}
+      />
+    );
+  }
+
+  return (
+    <input
+      type="text"
+      value={value}
+      onChange={(e) => onChange(e.target.value.slice(0, maxLength))}
+      maxLength={maxLength}
+      placeholder={placeholder}
+      aria-label={ariaLabel}
+      className={editClasses}
+      style={style}
+    />
   );
 };

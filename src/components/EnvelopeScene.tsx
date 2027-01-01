@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ArrowDown, Check, MailOpen, Mail } from 'lucide-react';
+import { ArrowDown, Check, Mail } from 'lucide-react';
 import { ExperienceConfig, TapeTone, TextAlignment } from '../data/experienceContent';
 import { PAGE_LIMITS } from '../services/pageService';
 import { MochiCharacter, PipCharacter } from './Characters';
@@ -116,27 +116,25 @@ export const EnvelopeScene: React.FC<EnvelopeSceneProps> = ({
                   <PipCharacter mode="perched" size={56} />
                 </div>
 
-                {/* In Preview mode the entire envelope opens on click; in Edit mode its seal & label are directly editable */}
+                {/* Tapping the envelope opens it naturally in both Edit and Preview modes */}
                 <motion.div
-                  role={isEditMode ? undefined : 'button'}
-                  tabIndex={isEditMode ? undefined : 0}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => {
-                    if (!isEditMode) setOpened(true);
+                    clearSelection();
+                    setOpened(true);
                   }}
                   onKeyDown={(e) => {
-                    if (!isEditMode && (e.key === 'Enter' || e.key === ' ')) {
+                    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                       e.preventDefault();
+                      clearSelection();
                       setOpened(true);
                     }
                   }}
                   whileHover={isEditMode ? undefined : { y: -4, rotate: -0.6 }}
-                  whileTap={isEditMode ? undefined : { scale: 0.98 }}
-                  aria-label={isEditMode ? undefined : 'Tap to open the envelope'}
-                  className={`group relative w-[300px] sm:w-[370px] h-[206px] sm:h-[240px] rounded-2xl bg-[#F6EDE0] border border-[#3A322C]/15 shadow-[0_18px_40px_-16px_rgba(62,50,38,0.18)] flex flex-col items-center justify-center text-center transition-shadow ${
-                    isEditMode
-                      ? ''
-                      : 'cursor-pointer hover:shadow-[0_22px_48px_-14px_rgba(62,50,38,0.22)]'
-                  }`}
+                  whileTap={{ scale: 0.98 }}
+                  aria-label="Tap to open the envelope"
+                  className="group relative w-[300px] sm:w-[370px] h-[206px] sm:h-[240px] rounded-2xl bg-[#F6EDE0] border border-[#3A322C]/15 shadow-[0_18px_40px_-16px_rgba(62,50,38,0.18)] flex flex-col items-center justify-center text-center transition-shadow cursor-pointer hover:shadow-[0_22px_48px_-14px_rgba(62,50,38,0.22)]"
                 >
                   {/* Envelope flap lines */}
                   <svg
@@ -252,7 +250,12 @@ export const EnvelopeScene: React.FC<EnvelopeSceneProps> = ({
                   </div>
 
                   {/* Handwritten envelope label — directly editable inline */}
-                  <div className="relative z-10 px-6 max-w-[260px] w-full">
+                  <div
+                    onClick={(e) => {
+                      if (isEditMode) e.stopPropagation();
+                    }}
+                    className="relative z-10 px-6 max-w-[260px] w-full"
+                  >
                     <EditableText
                       id="envelope-label"
                       as="span"
@@ -267,24 +270,7 @@ export const EnvelopeScene: React.FC<EnvelopeSceneProps> = ({
                 </motion.div>
               </div>
 
-              {isEditMode ? (
-                <div className="mt-7 flex flex-col items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearSelection();
-                      setOpened(true);
-                    }}
-                    className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2 rounded-full bg-[#2E2925] text-[#FFFDF8] text-sm font-medium hover:bg-[#413A34] transition-colors whitespace-nowrap"
-                  >
-                    <MailOpen className="w-4 h-4" aria-hidden="true" />
-                    <span>Open envelope to edit letter &amp; scrapbook</span>
-                  </button>
-                  <p className="text-xs text-[#8C8278]">
-                    Tap the wax seal or handwritten label above to customize the outside.
-                  </p>
-                </div>
-              ) : (
+              {!isEditMode && (
                 <motion.p
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}

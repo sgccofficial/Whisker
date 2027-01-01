@@ -20,7 +20,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { GripVertical } from 'lucide-react';
+import { ArrowLeft, GripVertical } from 'lucide-react';
 import { DeckCardItem, DeckKind } from '../data/decks';
 import { getWhiskerPalette } from '../data/palettes';
 
@@ -298,16 +298,17 @@ export const DeckReorderSheet: React.FC<DeckReorderSheetProps> = ({
           <button
             type="button"
             onClick={onCancel}
-            className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-full text-sm font-medium text-[#5C534B] hover:text-[#2E2925] hover:bg-[#EFE9DD] transition-colors whitespace-nowrap shrink-0"
+            aria-label="Back"
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] -ml-1 rounded-full text-[#5C534B] hover:text-[#2E2925] hover:bg-[#EFE9DD] transition-colors shrink-0"
           >
-            Cancel
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           </button>
 
           <h2
             className="absolute left-1/2 -translate-x-1/2 max-w-[50%] text-lg sm:text-xl font-medium text-[#2E2925] truncate pointer-events-none"
             style={{ fontFamily: 'var(--font-serif-story)' }}
           >
-            Reorder cards
+            Reorder
           </h2>
 
           <button

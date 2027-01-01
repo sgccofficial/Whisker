@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUpDown,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -25,59 +26,80 @@ import {
 import { getWhiskerPalette, TapeTone } from '../data/palettes';
 import { moveItem } from '../data/instanceStorage';
 import { EditorMode, InlineEditorProvider } from './InlineEditorContext';
-import { TapeTonePicker } from './InlineEditable';
+import { useBackHandler } from '../utils/backNavigation';
+import { EditableText, TapeTonePicker } from './InlineEditable';
 import { useExperienceHistory } from '../hooks/useExperienceHistory';
-import { ExperienceChrome, SimplePopover } from './ExperienceChrome';
+import { ExperienceChrome, PRIVACY_MESSAGE, SimplePopover } from './ExperienceChrome';
 import { MochiCharacter } from './Characters';
 import { WhiskerPageEnding } from './WhiskerPageEnding';
+import { WalletReorderSheet } from './WalletReorderSheet';
 
 interface QuizExperienceProps {
   template: QuizTemplate;
   storageId: string;
   isFreshCopy?: boolean;
+  readOnlyRecipient?: boolean;
+  initialConfigOverride?: SavedQuizConfig;
+  initialRecipientAnswers?: Record<string, number>;
+  initiallyCompleted?: boolean;
+  onPersistConfig?: (next: SavedQuizConfig) => void;
+  onSubmitRecipientAnswers?: (answers: Record<string, number>) => void;
+  shareButton?: React.ReactNode;
   onCreateOwnCopy: (newInstanceId: string, templateId: string) => void;
   onBackToCatalogue: () => void;
 }
 
-function getScoreMessage(score: number, total: number): { heading: string; line: string } {
+function getScoreMessage(
+  score: number,
+  total: number,
+  tiers: SavedQuizConfig['resultTiers']
+): { heading: string; line: string } {
   if (total === 0) return { heading: 'All done!', line: 'Thanks for stopping by.' };
   const ratio = score / total;
-  if (ratio === 1) {
-    return {
-      heading: 'Every single one!',
-      line: 'You genuinely pay attention to the smallest details. Certified best friend energy.',
-    };
-  }
-  if (ratio >= 0.75) {
-    return {
-      heading: 'You know me so well',
-      line: 'Almost a clean sweep — clearly we spend far too much quality time together.',
-    };
-  }
-  if (ratio >= 0.45) {
-    return {
-      heading: 'Pretty solid score!',
-      line: 'You nailed the good ones, and the misses just mean more stories to trade.',
-    };
-  }
-  return {
-    heading: 'Looks like we need coffee',
-    line: 'Plenty of fun surprises waiting in Compare Choices below.',
-  };
+  if (ratio === 1) return tiers.perfect;
+  if (ratio >= 0.75) return tiers.high;
+  if (ratio >= 0.45) return tiers.mid;
+  return tiers.low;
 }
 
 export const QuizExperience: React.FC<QuizExperienceProps> = ({
   template,
   storageId,
   isFreshCopy = false,
+  readOnlyRecipient = false,
+  initialConfigOverride,
+  initialRecipientAnswers,
+  initiallyCompleted = false,
+  onPersistConfig,
+  onSubmitRecipientAnswers,
+  shareButton,
   onCreateOwnCopy,
   onBackToCatalogue,
 }) => {
-  const [mode, setMode] = useState<EditorMode>(isFreshCopy ? 'edit' : 'preview');
-  const [initialConfig] = useState<SavedQuizConfig>(() => loadQuizConfig(template, storageId));
-  const [progress, setProgress] = useState<QuizProgress>(() => loadQuizProgress(storageId));
+  const [mode, setMode] = useState<EditorMode>(
+    readOnlyRecipient ? 'preview' : isFreshCopy ? 'edit' : 'preview'
+  );
+  const [initialConfig] = useState<SavedQuizConfig>(
+    () => initialConfigOverride ?? loadQuizConfig(template, storageId)
+  );
+  const [progress, setProgress] = useState<QuizProgress>(() => {
+    if (readOnlyRecipient) {
+      return {
+        answers: initialRecipientAnswers ?? {},
+        currentIndex: 0,
+        completed: initiallyCompleted,
+      };
+    }
+    return loadQuizProgress(storageId);
+  });
+  const [hasSubmittedLocked, setHasSubmittedLocked] = useState<boolean>(
+    readOnlyRecipient && initiallyCompleted
+  );
   const [hasStarted, setHasStarted] = useState<boolean>(
     () => progress.completed || Object.keys(progress.answers).length > 0
+  );
+  const [editScreen, setEditScreen] = useState<'intro' | 'questions' | 'ending'>(() =>
+    progress.completed ? 'ending' : 'intro'
   );
   const [activeIndex, setActiveIndex] = useState<number>(() => {
     const max = Math.max(0, initialConfig.questions.length - 1);
@@ -87,10 +109,15 @@ export const QuizExperience: React.FC<QuizExperienceProps> = ({
   const [showCompare, setShowCompare] = useState<boolean>(false);
   const [compareIndex, setCompareIndex] = useState<number>(0);
   const [paletteOpen, setPaletteOpen] = useState<boolean>(false);
+  const [reorderOpen, setReorderOpen] = useState<boolean>(false);
 
   const persistConfig = useCallback(
-    (next: SavedQuizConfig) => saveQuizConfig(storageId, next),
-    [storageId]
+    (next: SavedQuizConfig) => {
+      if (readOnlyRecipient) return;
+      saveQuizConfig(storageId, next);
+      onPersistConfig?.(next);
+    },
+    [readOnlyRecipient, storageId, onPersistConfig]
   );
 
   const {
@@ -102,7 +129,7 @@ export const QuizExperience: React.FC<QuizExperienceProps> = ({
     redo,
     commitGroup,
   } = useExperienceHistory<SavedQuizConfig>(`quiz:${storageId}`, initialConfig, {
-    enabled: true,
+    enabled: !readOnlyRecipient,
     onPersist: persistConfig,
   });
 
@@ -123,13 +150,15 @@ export const QuizExperience: React.FC<QuizExperienceProps> = ({
   const updateProgress = useCallback(
     (next: QuizProgress) => {
       setProgress(next);
-      saveQuizProgress(storageId, next);
+      if (!readOnlyRecipient) {
+        saveQuizProgress(storageId, next);
+      }
     },
-    [storageId]
+    [readOnlyRecipient, storageId]
   );
 
   const handleSelectOption = (questionId: string, optionIndex: number) => {
-    if (mode === 'edit') return;
+    if (mode === 'edit' || hasSubmittedLocked) return;
     const nextAnswers = { ...progress.answers, [questionId]: optionIndex };
     updateProgress({
       ...progress,
@@ -145,6 +174,10 @@ export const QuizExperience: React.FC<QuizExperienceProps> = ({
       setActiveIndex(nextIdx);
       updateProgress({ ...progress, currentIndex: nextIdx });
     } else {
+      if (readOnlyRecipient && !hasSubmittedLocked) {
+        setHasSubmittedLocked(true);
+        onSubmitRecipientAnswers?.(progress.answers);
+      }
       updateProgress({ ...progress, currentIndex: safeActiveIndex, completed: true });
       setShowCompare(false);
     }
@@ -160,6 +193,7 @@ export const QuizExperience: React.FC<QuizExperienceProps> = ({
   };
 
   const handleRetake = () => {
+    if (readOnlyRecipient || hasSubmittedLocked) return;
     updateProgress({ answers: {}, currentIndex: 0, completed: false });
     setActiveIndex(0);
     setShowCompare(false);
@@ -225,23 +259,78 @@ export const QuizExperience: React.FC<QuizExperienceProps> = ({
   const handleModeChange = (nextMode: EditorMode) => {
     commitGroup();
     setPaletteOpen(false);
-    setMode(nextMode);
     if (nextMode === 'edit') {
+      if (progress.completed && !showCompare) {
+        setEditScreen('ending');
+      } else if (!hasStarted) {
+        setEditScreen('intro');
+      } else {
+        setEditScreen('questions');
+      }
       setShowCompare(false);
-      if (!hasStarted) setHasStarted(true);
+    } else if (nextMode === 'preview') {
+      if (editScreen === 'intro') {
+        setHasStarted(false);
+      } else if (editScreen === 'questions') {
+        setHasStarted(true);
+      }
     }
+    setMode(nextMode);
   };
 
-  // Header back behavior inside Compare Choices stays arrow-only back to completion
   const handleTopBack = () => {
+    if (reorderOpen) {
+      setReorderOpen(false);
+      return true;
+    }
     if (showCompare) {
+      if (compareIndex > 0) {
+        setCompareIndex((idx) => Math.max(0, idx - 1));
+        return true;
+      }
       setShowCompare(false);
-      return;
+      return true;
+    }
+    if (mode === 'edit') {
+      if (editScreen === 'ending') {
+        setEditScreen('questions');
+        return true;
+      }
+      if (editScreen === 'questions') {
+        if (safeActiveIndex > 0) {
+          setSlideDir(-1);
+          setActiveIndex(safeActiveIndex - 1);
+          return true;
+        }
+        setEditScreen('intro');
+        return true;
+      }
+      onBackToCatalogue();
+      return true;
+    }
+    if (progress.completed) {
+      const last = Math.max(0, config.questions.length - 1);
+      updateProgress({ ...progress, completed: false });
+      setActiveIndex(last);
+      setHasStarted(true);
+      return true;
+    }
+    if (hasStarted) {
+      if (safeActiveIndex > 0) {
+        setSlideDir(-1);
+        setActiveIndex(safeActiveIndex - 1);
+        return true;
+      }
+      setHasStarted(false);
+      return true;
     }
     onBackToCatalogue();
+    return true;
   };
 
-  const scoreCopy = getScoreMessage(score, config.questions.length);
+  useBackHandler(handleTopBack, true);
+
+  const scoreCopy = getScoreMessage(score, config.questions.length, config.resultTiers);
   const progressPct =
     config.questions.length > 0
       ? ((safeActiveIndex + 1) / config.questions.length) * 100
@@ -256,57 +345,159 @@ export const QuizExperience: React.FC<QuizExperienceProps> = ({
           mode={mode}
           onModeChange={handleModeChange}
           onBack={handleTopBack}
-          backLabel={showCompare ? 'Back to results' : 'Back to catalogue'}
+          backLabel="Back"
           canUndo={canUndo}
           canRedo={canRedo}
           onUndo={undo}
           onRedo={redo}
-          readOnly={showCompare}
+          readOnly={showCompare || readOnlyRecipient}
+          rightSlot={shareButton}
+          editSubBar={
+            <div className="flex items-center justify-center gap-1.5" role="tablist" aria-label="Edit screen">
+              {(['intro', 'questions', 'ending'] as const).map((screen) => (
+                <button
+                  key={screen}
+                  type="button"
+                  role="tab"
+                  aria-selected={editScreen === screen}
+                  onClick={() => {
+                    commitGroup();
+                    setEditScreen(screen);
+                  }}
+                  className={`min-h-[32px] px-3 rounded-full text-xs font-medium transition-colors capitalize ${
+                    editScreen === screen
+                      ? 'bg-[#EDE5D8] text-[#2E2925]'
+                      : 'text-[#7B7167] hover:text-[#2E2925]'
+                  }`}
+                >
+                  {screen === 'ending' ? 'Completion' : screen}
+                </button>
+              ))}
+            </div>
+          }
         />
 
         <main className="relative z-10 flex-1 w-full max-w-xl mx-auto px-5 sm:px-6 py-8 sm:py-10 flex flex-col items-center justify-center">
-          {/* INTRO SCREEN (Preview before starting) */}
-          {!hasStarted && !progress.completed && mode === 'preview' && (
+          {/* INTRO SCREEN (Preview before starting OR Edit Intro) */}
+          {((!hasStarted && !progress.completed && mode === 'preview') ||
+            (mode === 'edit' && editScreen === 'intro')) && (
             <motion.section
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               className="w-full text-center flex flex-col items-center"
             >
               <MochiCharacter mood="waving" size={112} className="mb-3" />
-              <p
-                className="text-xl text-[#8C8278]"
-                style={{ fontFamily: 'var(--font-handwritten)' }}
-              >
-                {config.eyebrow}
-              </p>
-              <h1
-                className="mt-1 text-3xl sm:text-4xl font-medium tracking-tight text-[#2E2925]"
-                style={{ fontFamily: 'var(--font-serif-story)' }}
-              >
-                {config.title}
-              </h1>
-              <p className="mt-3 max-w-md text-sm sm:text-base text-[#645B53] leading-relaxed">
-                {config.subtitle}
-              </p>
+              <div className="w-full max-w-md space-y-1">
+                <EditableText
+                  id="quiz-intro-eyebrow"
+                  as="p"
+                  label="Label"
+                  placeholder="Add a short label"
+                  maxLength={60}
+                  value={config.eyebrow}
+                  onChange={(next) =>
+                    updateConfig((prev) => ({ ...prev, eyebrow: next }), {
+                      groupKey: 'quiz-eyebrow',
+                    })
+                  }
+                  className="text-xl text-[#8C8278] text-center"
+                  style={{ fontFamily: 'var(--font-handwritten)' }}
+                />
+                <EditableText
+                  id="quiz-intro-title"
+                  as="h1"
+                  label="Quiz title"
+                  maxLength={120}
+                  value={config.title}
+                  onChange={(next) =>
+                    updateConfig((prev) => ({ ...prev, title: next }), {
+                      groupKey: 'quiz-title',
+                    })
+                  }
+                  className="text-3xl sm:text-4xl font-medium tracking-tight text-[#2E2925] text-center"
+                  style={{ fontFamily: 'var(--font-serif-story)' }}
+                />
+              </div>
+              <div className="mt-3 w-full max-w-md">
+                <EditableText
+                  id="quiz-intro-subtitle"
+                  as="p"
+                  multiline
+                  label="Introduction"
+                  placeholder="Add a short introduction"
+                  maxLength={240}
+                  value={config.subtitle}
+                  onChange={(next) =>
+                    updateConfig((prev) => ({ ...prev, subtitle: next }), {
+                      groupKey: 'quiz-subtitle',
+                    })
+                  }
+                  className="text-sm sm:text-base text-[#645B53] leading-relaxed text-center"
+                />
+              </div>
 
-              <p className="mt-4 text-xs text-[#8C8278] tabular-nums">
-                {config.questions.length} {config.questions.length === 1 ? 'question' : 'questions'}
-                {config.recipientNote ? ` · ${config.recipientNote}` : ''}
-              </p>
+              {(config.instructions || mode === 'edit') && (
+                <div className="mt-2 w-full max-w-md">
+                  <EditableText
+                    id="quiz-intro-instructions"
+                    as="p"
+                    label="Instructions"
+                    placeholder="Add instructions shown before starting"
+                    maxLength={200}
+                    value={config.instructions}
+                    onChange={(next) =>
+                      updateConfig((prev) => ({ ...prev, instructions: next }), {
+                        groupKey: 'quiz-instructions',
+                      })
+                    }
+                    className="text-xs text-[#7B7167] leading-relaxed text-center"
+                  />
+                </div>
+              )}
+
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5 text-xs text-[#8C8278] tabular-nums">
+                <span>
+                  {config.questions.length} {config.questions.length === 1 ? 'question' : 'questions'}
+                </span>
+                {(config.recipientNote || mode === 'edit') && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <div className="inline-block min-w-[120px] max-w-[260px]">
+                      <EditableText
+                        id="quiz-intro-recipient"
+                        as="span"
+                        label="Recipient note"
+                        placeholder="Add recipient note"
+                        maxLength={100}
+                        value={config.recipientNote}
+                        onChange={(next) =>
+                          updateConfig((prev) => ({ ...prev, recipientNote: next }), {
+                            groupKey: 'quiz-recipient',
+                          })
+                        }
+                        className="text-xs text-[#8C8278] text-center"
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
 
               <div className="mt-8 flex flex-col sm:flex-row items-center gap-3 w-full max-w-xs sm:max-w-none justify-center">
                 <button
                   type="button"
-                  onClick={() => setHasStarted(true)}
+                  onClick={() => {
+                    if (mode === 'edit') {
+                      setEditScreen('questions');
+                    } else {
+                      setHasStarted(true);
+                    }
+                  }}
                   className="inline-flex items-center justify-center gap-2 min-h-[48px] px-7 rounded-full bg-[#2E2925] text-[#FFFDF8] text-sm font-medium hover:bg-[#413A34] transition-colors w-full sm:w-auto"
                 >
                   <span>Start quiz</span>
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
-              <p className="mt-5 text-[11px] text-[#8C8278]">
-                Saved in this browser only.
-              </p>
             </motion.section>
           )}
 
@@ -329,13 +520,16 @@ export const QuizExperience: React.FC<QuizExperienceProps> = ({
                     <div className="w-full max-w-md mb-5">
                       <div className="flex items-center justify-between text-xs text-[#7B7167] mb-2">
                         <span className="font-medium tracking-wide uppercase">
-                          Compare choices
+                          {config.compareHeading || 'Compare Choices'}
                         </span>
                         <span className="tabular-nums">
                           {String(safeCmp + 1).padStart(2, '0')} /{' '}
                           {String(config.questions.length).padStart(2, '0')}
                         </span>
                       </div>
+                      {config.compareDescription && (
+                        <p className="text-xs text-[#7B7167] mb-2">{config.compareDescription}</p>
+                      )}
                       <div
                         role="progressbar"
                         aria-valuenow={Math.round(cmpPct)}
@@ -524,8 +718,9 @@ export const QuizExperience: React.FC<QuizExperienceProps> = ({
             </section>
           )}
 
-          {/* COMPLETION SCREEN */}
-          {progress.completed && !showCompare && mode === 'preview' && (
+          {/* COMPLETION SCREEN (Preview after finishing OR Edit Completion) */}
+          {((progress.completed && !showCompare && mode === 'preview') ||
+            (mode === 'edit' && editScreen === 'ending')) && (
             <motion.section
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
@@ -535,15 +730,86 @@ export const QuizExperience: React.FC<QuizExperienceProps> = ({
               <p className="text-xs uppercase tracking-[0.14em] text-[#8C8278] tabular-nums">
                 {score} of {config.questions.length} matched
               </p>
-              <h1
-                className="mt-2 text-3xl sm:text-4xl font-medium text-[#2E2925]"
-                style={{ fontFamily: 'var(--font-serif-story)' }}
-              >
-                {config.completionHeading || scoreCopy.heading}
-              </h1>
-              <p className="mt-3 text-sm sm:text-base text-[#645B53] leading-relaxed">
-                {scoreCopy.line}
-              </p>
+              <div className="mt-2 w-full">
+                <EditableText
+                  id="quiz-completion-heading"
+                  as="h1"
+                  label="Completion heading"
+                  maxLength={120}
+                  value={config.completionHeading || scoreCopy.heading}
+                  onChange={(next) =>
+                    updateConfig(
+                      (prev) => ({ ...prev, completionHeading: next }),
+                      { groupKey: 'quiz-comp-head' }
+                    )
+                  }
+                  className="text-3xl sm:text-4xl font-medium text-[#2E2925] text-center"
+                  style={{ fontFamily: 'var(--font-serif-story)' }}
+                />
+              </div>
+              <div className="mt-3 w-full">
+                <EditableText
+                  id="quiz-completion-line"
+                  as="p"
+                  multiline
+                  label="Result message"
+                  maxLength={280}
+                  value={scoreCopy.line}
+                  onChange={(next) => {
+                    const ratio =
+                      config.questions.length > 0 ? score / config.questions.length : 0;
+                    const tierKey =
+                      ratio === 1 ? 'perfect' : ratio >= 0.75 ? 'high' : ratio >= 0.45 ? 'mid' : 'low';
+                    updateConfig(
+                      (prev) => ({
+                        ...prev,
+                        resultTiers: {
+                          ...prev.resultTiers,
+                          [tierKey]: {
+                            ...prev.resultTiers[tierKey],
+                            line: next,
+                          },
+                        },
+                      }),
+                      { groupKey: `quiz-tier-l-${tierKey}` }
+                    );
+                  }}
+                  className="text-sm sm:text-base text-[#645B53] leading-relaxed text-center"
+                />
+              </div>
+
+              {mode === 'edit' && (
+                <div className="mt-5 w-full space-y-2 border-t border-[#2E2925]/10 pt-4">
+                  <EditableText
+                    id="quiz-compare-heading"
+                    as="p"
+                    label="Comparison heading"
+                    placeholder="Compare Choices"
+                    maxLength={80}
+                    value={config.compareHeading || 'Compare Choices'}
+                    onChange={(next) =>
+                      updateConfig((prev) => ({ ...prev, compareHeading: next }), {
+                        groupKey: 'quiz-cmp-head',
+                      })
+                    }
+                    className="text-xs font-medium uppercase tracking-[0.12em] text-[#7B7167] text-center"
+                  />
+                  <EditableText
+                    id="quiz-compare-desc"
+                    as="p"
+                    label="Comparison description"
+                    placeholder="Add a short comparison subtitle"
+                    maxLength={160}
+                    value={config.compareDescription || ''}
+                    onChange={(next) =>
+                      updateConfig((prev) => ({ ...prev, compareDescription: next }), {
+                        groupKey: 'quiz-cmp-desc',
+                      })
+                    }
+                    className="text-xs text-[#7B7167] text-center"
+                  />
+                </div>
+              )}
 
               <div className="mt-8 w-full max-w-xs flex flex-col gap-3">
                 <button
@@ -565,54 +831,61 @@ export const QuizExperience: React.FC<QuizExperienceProps> = ({
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={handleRetake}
-                className="mt-5 inline-flex items-center gap-1.5 text-xs font-medium text-[#7B7167] hover:text-[#2E2925] transition-colors"
-              >
-                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Play again</span>
-              </button>
+              {!readOnlyRecipient && !hasSubmittedLocked && (
+                <button
+                  type="button"
+                  onClick={handleRetake}
+                  className="mt-5 inline-flex items-center gap-1.5 text-xs font-medium text-[#7B7167] hover:text-[#2E2925] transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Play again</span>
+                </button>
+              )}
 
               <p className="mt-5 text-[11px] text-[#8C8278]">
-                Answers are saved locally in this browser.
+                {PRIVACY_MESSAGE}
               </p>
             </motion.section>
           )}
 
-          {/* ACTIVE QUESTION CARD (Preview playing OR Edit mode) */}
-          {(hasStarted || mode === 'edit') &&
+          {/* ACTIVE QUESTION CARD (Preview playing OR Edit Questions) */}
+          {((hasStarted && !progress.completed && mode === 'preview') ||
+            (mode === 'edit' && editScreen === 'questions')) &&
             !showCompare &&
-            !(progress.completed && mode === 'preview') &&
             currentQuestion && (
               <section className="w-full flex flex-col items-center">
-                {/* Quiz header inputs in Edit mode */}
+                {/* Quiz header directly editable in Edit mode */}
                 {mode === 'edit' && (
-                  <div className="w-full max-w-md mb-5 space-y-2.5">
-                    <input
-                      type="text"
+                  <div className="w-full max-w-md mb-5 space-y-1 text-center">
+                    <EditableText
+                      id="quiz-hdr-eyebrow"
+                      as="p"
+                      label="Label"
+                      placeholder="Add a short label"
+                      maxLength={60}
+                      value={config.eyebrow}
+                      onChange={(next) =>
+                        updateConfig((prev) => ({ ...prev, eyebrow: next }), {
+                          groupKey: 'quiz-eyebrow',
+                        })
+                      }
+                      className="text-lg text-[#8C8278] text-center"
+                      style={{ fontFamily: 'var(--font-handwritten)' }}
+                    />
+                    <EditableText
+                      id="quiz-hdr-title"
+                      as="h2"
+                      label="Quiz title"
+                      placeholder="Quiz title"
+                      maxLength={120}
                       value={config.title}
-                      onChange={(e) =>
-                        updateConfig((prev) => ({ ...prev, title: e.target.value }), {
+                      onChange={(next) =>
+                        updateConfig((prev) => ({ ...prev, title: next }), {
                           groupKey: 'quiz-title',
                         })
                       }
-                      placeholder="Quiz title"
-                      aria-label="Quiz title"
-                      className="w-full text-center bg-transparent text-2xl font-medium text-[#2E2925] border-b border-dashed border-[#2E2925]/20 pb-1 focus:outline-none focus:border-[#2E2925]/50"
+                      className="text-2xl font-medium text-[#2E2925] text-center"
                       style={{ fontFamily: 'var(--font-serif-story)' }}
-                    />
-                    <input
-                      type="text"
-                      value={config.subtitle}
-                      onChange={(e) =>
-                        updateConfig((prev) => ({ ...prev, subtitle: e.target.value }), {
-                          groupKey: 'quiz-subtitle',
-                        })
-                      }
-                      placeholder="Short subtitle"
-                      aria-label="Quiz subtitle"
-                      className="w-full text-center bg-transparent text-xs text-[#645B53] border-b border-dashed border-[#2E2925]/15 pb-1 focus:outline-none focus:border-[#2E2925]/40"
                     />
                   </div>
                 )}
@@ -921,24 +1194,16 @@ export const QuizExperience: React.FC<QuizExperienceProps> = ({
                         <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Add question</span>
                       </button>
-                      <button
-                        type="button"
-                        disabled={safeActiveIndex === 0}
-                        onClick={() => handleMoveQuestion(safeActiveIndex, -1)}
-                        className="inline-flex items-center gap-1 py-1.5 hover:text-[#2E2925] disabled:opacity-35 transition-colors"
-                      >
-                        <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Move earlier</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={safeActiveIndex >= config.questions.length - 1}
-                        onClick={() => handleMoveQuestion(safeActiveIndex, 1)}
-                        className="inline-flex items-center gap-1 py-1.5 hover:text-[#2E2925] disabled:opacity-35 transition-colors"
-                      >
-                        <span>Move later</span>
-                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
+                      {config.questions.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setReorderOpen(true)}
+                          className="inline-flex items-center gap-1.5 py-1.5 hover:text-[#2E2925] transition-colors"
+                        >
+                          <ArrowUpDown className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Reorder</span>
+                        </button>
+                      )}
                     </div>
                     {config.questions.length > 1 && (
                       <button
@@ -952,6 +1217,36 @@ export const QuizExperience: React.FC<QuizExperienceProps> = ({
                     )}
                   </div>
                 )}
+                <WalletReorderSheet
+                  open={reorderOpen}
+                  title="Reorder"
+                  items={config.questions.map((q) => ({
+                    id: q.id,
+                    kicker: q.category || 'QUESTION',
+                    title: q.prompt,
+                    secondary: q.options[q.correctIndex] ?? '',
+                    tone: q.tone,
+                  }))}
+                  activeItemId={currentQuestion?.id}
+                  onCancel={() => setReorderOpen(false)}
+                  onDone={(orderedIds) => {
+                    const currentId = currentQuestion?.id;
+                    updateConfig((prev) => {
+                      const map = new Map(prev.questions.map((q) => [q.id, q]));
+                      const next = orderedIds
+                        .map((id) => map.get(id))
+                        .filter((q): q is QuizQuestion => Boolean(q));
+                      return next.length === prev.questions.length
+                        ? { ...prev, questions: next }
+                        : prev;
+                    });
+                    if (currentId) {
+                      const nextIdx = orderedIds.indexOf(currentId);
+                      if (nextIdx >= 0) setActiveIndex(nextIdx);
+                    }
+                    setReorderOpen(false);
+                  }}
+                />
 
                 {/* Navigation Controls */}
                 <div className="w-full max-w-md mt-6 flex items-center justify-between gap-3">

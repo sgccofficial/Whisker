@@ -18,9 +18,11 @@ import {
 } from '../data/occasionCardStorage';
 import { getWhiskerPalette, TapeTone } from '../data/palettes';
 import { EditorMode, InlineEditorProvider } from './InlineEditorContext';
-import { TapeTonePicker } from './InlineEditable';
+import { EditableText, TapeTonePicker } from './InlineEditable';
+import { useBackHandler } from '../utils/backNavigation';
+import { WhiskerDatePicker } from './WhiskerDatePicker';
 import { useExperienceHistory } from '../hooks/useExperienceHistory';
-import { ExperienceChrome, SimplePopover } from './ExperienceChrome';
+import { ExperienceChrome, PRIVACY_MESSAGE, SimplePopover } from './ExperienceChrome';
 import { MochiCharacter } from './Characters';
 import { WhiskerPageEnding } from './WhiskerPageEnding';
 
@@ -28,6 +30,10 @@ interface OccasionCardExperienceProps {
   cardId: OccasionCardId;
   storageId: string;
   isFreshCopy?: boolean;
+  readOnlyRecipient?: boolean;
+  initialConfigOverride?: OccasionCardData;
+  onPersistConfig?: (next: OccasionCardData) => void;
+  shareButton?: React.ReactNode;
   onCreateOwnCopy: (newInstanceId: string, cardId: OccasionCardId) => void;
   onBackToCatalogue: () => void;
 }
@@ -43,21 +49,33 @@ export const OccasionCardExperience: React.FC<OccasionCardExperienceProps> = ({
   cardId,
   storageId,
   isFreshCopy = false,
+  readOnlyRecipient = false,
+  initialConfigOverride,
+  onPersistConfig,
+  shareButton,
   onCreateOwnCopy,
   onBackToCatalogue,
 }) => {
-  const [mode, setMode] = useState<EditorMode>(isFreshCopy ? 'edit' : 'preview');
-  const [initialConfig] = useState<OccasionCardData>(() =>
-    loadOccasionCardConfig(cardId, storageId)
+  const [mode, setMode] = useState<EditorMode>(
+    readOnlyRecipient ? 'preview' : isFreshCopy ? 'edit' : 'preview'
+  );
+  const [initialConfig] = useState<OccasionCardData>(
+    () => initialConfigOverride ?? loadOccasionCardConfig(cardId, storageId)
   );
   const [progress, setProgress] = useState<OccasionCardProgress>(() =>
-    loadOccasionCardProgress(storageId)
+    readOnlyRecipient
+      ? { candleBlown: false, revealedIds: [], checkedIds: [], pocketOpened: false }
+      : loadOccasionCardProgress(storageId)
   );
   const [paletteOpen, setPaletteOpen] = useState(false);
 
   const persistConfig = useCallback(
-    (next: OccasionCardData) => saveOccasionCardConfig(storageId, next),
-    [storageId]
+    (next: OccasionCardData) => {
+      if (readOnlyRecipient) return;
+      saveOccasionCardConfig(storageId, next);
+      onPersistConfig?.(next);
+    },
+    [readOnlyRecipient, storageId, onPersistConfig]
   );
 
   const {
@@ -69,7 +87,7 @@ export const OccasionCardExperience: React.FC<OccasionCardExperienceProps> = ({
     redo,
     commitGroup,
   } = useExperienceHistory<OccasionCardData>(`ocard:${storageId}`, initialConfig, {
-    enabled: true,
+    enabled: !readOnlyRecipient,
     onPersist: persistConfig,
   });
 
@@ -123,6 +141,11 @@ export const OccasionCardExperience: React.FC<OccasionCardExperienceProps> = ({
 
   const dayCount = cardId === 'anniversary-card' ? daysSince(config.highlightValue) : null;
 
+  useBackHandler(() => {
+    onBackToCatalogue();
+    return true;
+  }, true);
+
   return (
     <InlineEditorProvider mode={mode} onSelectionChange={commitGroup}>
       <div className="min-h-[100dvh] w-full bg-[#FBF8F1] text-[#2E2925] flex flex-col relative overflow-x-clip">
@@ -140,6 +163,8 @@ export const OccasionCardExperience: React.FC<OccasionCardExperienceProps> = ({
           canRedo={canRedo}
           onUndo={undo}
           onRedo={redo}
+          readOnly={readOnlyRecipient}
+          rightSlot={shareButton}
         />
 
         <main className="relative z-10 flex-1 w-full max-w-2xl mx-auto px-5 sm:px-8 py-8 sm:py-12">
@@ -184,68 +209,57 @@ export const OccasionCardExperience: React.FC<OccasionCardExperienceProps> = ({
               style={{ backgroundColor: palette.tapeRgba }}
             />
 
-            {/* Header */}
-            <header className="text-center">
-              {mode === 'edit' ? (
-                <>
-                  <input
-                    type="text"
-                    value={config.eyebrow}
-                    onChange={(e) =>
-                      updateConfig((p) => ({ ...p, eyebrow: e.target.value }), {
-                        groupKey: 'oc-eyebrow',
-                      })
-                    }
-                    className="w-full text-center bg-transparent text-xl border-b border-dashed border-[#2E2925]/15 focus:outline-none"
-                    style={{
-                      fontFamily: 'var(--font-handwritten)',
-                      color: palette.accent,
-                    }}
-                  />
-                  <input
-                    type="text"
-                    value={config.headline}
-                    onChange={(e) =>
-                      updateConfig((p) => ({ ...p, headline: e.target.value }), {
-                        groupKey: 'oc-head',
-                      })
-                    }
-                    className="mt-2 w-full text-center bg-transparent text-3xl sm:text-4xl font-medium border-b border-dashed border-[#2E2925]/20 pb-1 focus:outline-none"
-                    style={{ fontFamily: 'var(--font-serif-story)', color: palette.text }}
-                  />
-                  <input
-                    type="text"
-                    value={config.subline}
-                    onChange={(e) =>
-                      updateConfig((p) => ({ ...p, subline: e.target.value }), {
-                        groupKey: 'oc-sub',
-                      })
-                    }
-                    className="mt-2.5 w-full text-center bg-transparent text-xs sm:text-sm text-[#645B53] border-b border-dashed border-[#2E2925]/15 pb-1 focus:outline-none"
-                  />
-                </>
-              ) : (
-                <>
-                  <p
-                    className="text-2xl"
-                    style={{
-                      fontFamily: 'var(--font-handwritten)',
-                      color: palette.accent,
-                    }}
-                  >
-                    {config.eyebrow}
-                  </p>
-                  <h1
-                    className="mt-1 text-3xl sm:text-4xl font-medium tracking-tight leading-tight"
-                    style={{ fontFamily: 'var(--font-serif-story)', color: palette.text }}
-                  >
-                    {config.headline}
-                  </h1>
-                  <p className="mt-2.5 text-sm sm:text-base text-[#645B53] max-w-md mx-auto leading-relaxed">
-                    {config.subline}
-                  </p>
-                </>
-              )}
+            {/* Header — directly editable via EditableText in Edit mode */}
+            <header className="text-center space-y-1">
+              <EditableText
+                id="oc-eyebrow"
+                as="p"
+                label="Label"
+                placeholder="Add a short label"
+                maxLength={60}
+                value={config.eyebrow}
+                onChange={(next) =>
+                  updateConfig((p) => ({ ...p, eyebrow: next }), {
+                    groupKey: 'oc-eyebrow',
+                  })
+                }
+                className="text-2xl text-center"
+                style={{
+                  fontFamily: 'var(--font-handwritten)',
+                  color: palette.accent,
+                }}
+              />
+              <EditableText
+                id="oc-headline"
+                as="h1"
+                label="Card heading"
+                maxLength={120}
+                value={config.headline}
+                onChange={(next) =>
+                  updateConfig((p) => ({ ...p, headline: next }), {
+                    groupKey: 'oc-head',
+                  })
+                }
+                className="text-3xl sm:text-4xl font-medium tracking-tight leading-tight text-center"
+                style={{ fontFamily: 'var(--font-serif-story)', color: palette.text }}
+              />
+              <div className="max-w-md mx-auto pt-1">
+                <EditableText
+                  id="oc-subline"
+                  as="p"
+                  multiline
+                  label="Introduction"
+                  placeholder="Add a short note"
+                  maxLength={220}
+                  value={config.subline}
+                  onChange={(next) =>
+                    updateConfig((p) => ({ ...p, subline: next }), {
+                      groupKey: 'oc-sub',
+                    })
+                  }
+                  className="text-sm sm:text-base text-[#645B53] leading-relaxed text-center"
+                />
+              </div>
             </header>
 
             {/* === DISTINCT INTERACTIVE RITUAL PER CARD TYPE === */}
@@ -361,14 +375,17 @@ export const OccasionCardExperience: React.FC<OccasionCardExperienceProps> = ({
                       <label className="text-[11px] uppercase tracking-[0.12em] text-[#7B7167]">
                         Start date
                       </label>
-                      <input
-                        type="date"
-                        value={config.highlightValue}
-                        onChange={(e) =>
-                          updateConfig((p) => ({ ...p, highlightValue: e.target.value }))
-                        }
-                        className="rounded-lg border border-[#2E2925]/15 px-3 py-1.5 text-sm text-[#2E2925]"
-                      />
+                      <div className="w-full max-w-[240px]">
+                        <WhiskerDatePicker
+                          value={config.highlightValue}
+                          onChange={(next) =>
+                            updateConfig((p) => ({ ...p, highlightValue: next }))
+                          }
+                          ariaLabel="Start date"
+                          placeholder="Select start date"
+                          allowClear={false}
+                        />
+                      </div>
                       <input
                         type="text"
                         value={config.highlightLabel}
@@ -477,7 +494,21 @@ export const OccasionCardExperience: React.FC<OccasionCardExperienceProps> = ({
                       {config.highlightValue}
                     </p>
                   )}
-                  <p className="mt-1 text-xs text-[#7B7167]">{config.highlightLabel}</p>
+                  {mode === 'edit' ? (
+                    <input
+                      type="text"
+                      value={config.highlightLabel}
+                      onChange={(e) =>
+                        updateConfig((p) => ({ ...p, highlightLabel: e.target.value }), {
+                          groupKey: 'oc-nick-lbl',
+                        })
+                      }
+                      aria-label="Dedication subtitle"
+                      className="mt-1 w-full text-center bg-transparent text-xs text-[#7B7167] border-b border-dashed border-[#2E2925]/15 focus:outline-none"
+                    />
+                  ) : (
+                    <p className="mt-1 text-xs text-[#7B7167]">{config.highlightLabel}</p>
+                  )}
                 </div>
               )}
 
@@ -638,16 +669,19 @@ export const OccasionCardExperience: React.FC<OccasionCardExperienceProps> = ({
               {cardId === 'just-because-card' && (
                 <div className="mt-6 text-center">
                   {mode === 'edit' ? (
-                    <input
-                      type="text"
+                    <EditableText
+                      id="oc-pocket-note"
+                      as="p"
+                      label="Pocket note message"
+                      placeholder="Add tucked reminder"
+                      maxLength={140}
                       value={config.extraLine}
-                      onChange={(e) =>
-                        updateConfig((p) => ({ ...p, extraLine: e.target.value }), {
+                      onChange={(next) =>
+                        updateConfig((p) => ({ ...p, extraLine: next }), {
                           groupKey: 'oc-pocket',
                         })
                       }
-                      aria-label="Pocket note message"
-                      className="w-full text-center bg-transparent text-lg border-b border-dashed border-[#2E2925]/20 focus:outline-none"
+                      className="text-lg text-center"
                       style={{ fontFamily: 'var(--font-handwritten)', color: palette.accent }}
                     />
                   ) : (
@@ -700,42 +734,38 @@ export const OccasionCardExperience: React.FC<OccasionCardExperienceProps> = ({
             )}
 
             {/* Sign-off */}
-            <div className="mt-8 text-right">
-              {mode === 'edit' ? (
-                <div className="flex flex-col items-end gap-1.5">
-                  <input
-                    type="text"
-                    value={config.signOff}
-                    onChange={(e) =>
-                      updateConfig((p) => ({ ...p, signOff: e.target.value }), {
-                        groupKey: 'oc-sign',
-                      })
-                    }
-                    className="bg-transparent text-right text-sm text-[#645B53] border-b border-dashed border-[#2E2925]/20 focus:outline-none w-48"
-                  />
-                  <input
-                    type="text"
-                    value={config.senderName}
-                    onChange={(e) =>
-                      updateConfig((p) => ({ ...p, senderName: e.target.value }), {
-                        groupKey: 'oc-sender',
-                      })
-                    }
-                    className="bg-transparent text-right text-3xl border-b border-dashed border-[#2E2925]/20 focus:outline-none w-48"
-                    style={{ fontFamily: 'var(--font-handwritten)', color: palette.accent }}
-                  />
-                </div>
-              ) : (
-                <>
-                  <p className="text-sm text-[#645B53]">{config.signOff}</p>
-                  <p
-                    className="mt-0.5 text-3xl sm:text-4xl"
-                    style={{ fontFamily: 'var(--font-handwritten)', color: palette.accent }}
-                  >
-                    {config.senderName}
-                  </p>
-                </>
-              )}
+            <div className="mt-8 flex flex-col items-end gap-1">
+              <div className="w-full max-w-[220px]">
+                <EditableText
+                  id="oc-signoff"
+                  as="p"
+                  label="Closing line"
+                  maxLength={80}
+                  value={config.signOff}
+                  onChange={(next) =>
+                    updateConfig((p) => ({ ...p, signOff: next }), {
+                      groupKey: 'oc-sign',
+                    })
+                  }
+                  className="text-right text-sm text-[#645B53]"
+                />
+              </div>
+              <div className="w-full max-w-[220px]">
+                <EditableText
+                  id="oc-sender"
+                  as="p"
+                  label="Your name"
+                  maxLength={80}
+                  value={config.senderName}
+                  onChange={(next) =>
+                    updateConfig((p) => ({ ...p, senderName: next }), {
+                      groupKey: 'oc-sender',
+                    })
+                  }
+                  className="text-right text-3xl sm:text-4xl"
+                  style={{ fontFamily: 'var(--font-handwritten)', color: palette.accent }}
+                />
+              </div>
             </div>
           </article>
 
@@ -769,7 +799,7 @@ export const OccasionCardExperience: React.FC<OccasionCardExperienceProps> = ({
                 </button>
               </div>
               <p className="mt-3 text-[11px] text-[#8C8278]">
-                Saved locally in this browser.
+                {PRIVACY_MESSAGE}
               </p>
             </div>
           )}

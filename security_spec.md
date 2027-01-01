@@ -1,27 +1,34 @@
-# Security Specification — Whisker (`firestore.rules`)
+# Whisker Security Specification
 
-## 1. Data Invariants
+## Collections & Access Matrix
 
-1. **Page Ownership**: Every document in `/gifts/{giftId}` MUST have a valid `ownerId` strictly equal to `request.auth.uid` on creation, and `ownerId` + `createdAt` are permanently immutable after creation.
-2. **Verified Creator Writes & Lists**: Only authenticated users with `request.auth.token.email_verified == true` may create, update, delete, or list their own `/gifts/{giftId}` documents.
-3. **Read-Only Shared Link Access**: Anyone with the exact high-entropy `giftId` may `get` `/gifts/{giftId}` to view the page without signing in. Blanket `list` is strictly forbidden: `allow list` is restricted to `isVerifiedUser() && existing().ownerId == request.auth.uid`.
-4. **Zero Shadow Fields**: Document keys MUST match the exact allowlist defined in `firebase-blueprint.json` (including `title`) on create, and updates MUST use `affectedKeys().hasOnly(...)` excluding immutable fields (`ownerId`, `createdAt`).
-5. **Strict Volumetric & Type Boundaries**: Every string field enforces exact `maxLength` bounds from `firebase-blueprint.json` (`title`: 1..120). `photos` MUST be a 6-element list with validated map structure on index `0` (`id`, `src <= 130000`, `caption <= 200`, `dateNote <= 120`, `memoryNote <= 600`).
-6. **Temporal Integrity**: `createdAt` and `updatedAt` are server timestamps validated against `request.time` on create/update, with `createdAt` immutable on update.
-7. **ID Poisoning Guard**: Every single-document operation (`get`, `create`, `update`, `delete`) validates `isValidId(giftId)` (`size() >= 1 && size() <= 128` and `^[a-zA-Z0-9_\-]+$`).
-8. **Zero PII Exposure**: No email addresses, phone numbers, or private user PII are stored in `/gifts/{giftId}`.
+| Collection | Path | `get` | `list` | `create` | `update` | `delete` |
+|---|---|---|---|---|---|---|
+| User Profile (PII) | `/users/{userId}` | Owner only | Denied | Owner only (`uid == userId`) | Owner only (immutable `uid`, `createdAt`) | Owner only |
+| Private Creations | `/creations/{creationId}` | Verified owner only | Verified owner (`ownerId == uid`) | Verified owner (`ownerId == uid`) | Verified owner (immutable `ownerId`, `createdAt`) | Verified owner only |
+| Shared Snapshot | `/shares/{shareId}` | Exact ID when `active == true` OR verified owner | Verified owner (`ownerId == uid`) | Verified owner (`ownerId == uid`) | Verified owner (immutable `ownerId`, `creationId`, `shareId`, `createdAt`) | Verified owner only |
+| Recipient Responses | `/shares/{shareId}/responses/{responseId}` | Verified share owner OR matching ID | Verified share owner only | Anyone **only** if parent share is `active == true`, `ownerId` matches parent share, `locked == true`, `submittedAt == request.time` | Denied (immutable once submitted) | Verified share owner only |
+| Legacy Gifts | `/gifts/{giftId}` | Exact ID | Verified owner | Verified owner | Verified owner | Verified owner |
 
-## 2. The "Dirty Dozen" Attack Payloads (All Must Return `PERMISSION_DENIED`)
+## Core Invariants
+1. **Default-Deny Net**: `match /{document=**} { allow read, write: if false; }`.
+2. **PII Isolation**: Email and profile fields reside solely in `/users/{userId}` and are never copied to `/shares/{shareId}` or `/gifts/{giftId}`.
+3. **Immutable Ownership & Timestamps**: `ownerId`, `createdAt`, `shareId`, and `creationId` cannot be mutated after creation. Every write checks server timestamps (`request.time`).
+4. **Verified Owner Writes**: Creation, update, publishing, revoking, and deletion require `request.auth.token.email_verified == true`.
+5. **Active-Only Public Shares**: Revoking a share sets `active: false`; public `get` immediately returns permission denied.
+6. **Non-Alterable Locked Responses**: Recipient responses are stored separately under `/shares/{shareId}/responses/{responseId}` with `locked == true` and `allow update: if false`, preventing duplicate resubmissions or tampering with creator content.
+7. **Storage Isolation**: Uploaded photos reside under `/users/{userId}/creations/{creationId}/{fileName}`, allowing owner-only writes validated for `image/.*` content type and `<= 5 MB` file size.
 
-1. **Unauthenticated Create**: Creating `/gifts/wsk-abc123456789` with `auth == null`.
-2. **Unverified Email Create**: Creating `/gifts/wsk-abc123456789` with `auth.uid == 'userA'` and `email_verified == false`.
-3. **Identity Spoofing on Create**: Creating `/gifts/wsk-abc123456789` as `userA` while setting `ownerId: 'userB'`.
-4. **Cross-User Update Hijack**: Updating `/gifts/wsk-abc123456789` (owned by `userA`) while authenticated as `userB`.
-5. **Immutable Owner Transfer**: `userA` attempting to update `ownerId` to `'userB'` on their own page.
-6. **Immutable Timestamp Backdating**: `userA` attempting to mutate `createdAt` on update or send non-server timestamps.
-7. **Shadow / Ghost Field Injection**: `userA` creating or updating a page with an extra undeclared field `isAdmin: true`.
-8. **Path ID Poisoning**: Creating or reading `/gifts/bad..id$with!spaces` or an ID exceeding 128 characters.
-9. **Resource Exhaustion (Oversized String)**: Setting `title` to 500 characters (exceeding `maxLength: 120`) or `openingLetter` to 5,000 characters.
-10. **Array Length / Element Poisoning**: Submitting `photos` with 7 elements, 0 elements, or an invalid element at index `0` containing `{ src: 12345 }`.
-11. **Unauthorized Collection Scraping (`list`)**: Unauthenticated client or `userB` attempting to `list` all `/gifts` without scoping to `ownerId == request.auth.uid`.
-12. **Unprotected Catch-All Collection Write**: Writing to an undeclared collection `/adminSettings/config` or `/gifts/wsk-123/secret/doc`.
+## Negative-Case Test Payloads ("Dirty Dozen")
+1. Unauthenticated read of `/users/{uid}` -> DENY.
+2. Unauthenticated list of `/creations` -> DENY.
+3. Unverified email user creating `/creations/{id}` -> DENY.
+4. User A reading/updating User B's `/creations/{id}` -> DENY.
+5. Client forging `ownerId` different from `request.auth.uid` on create -> DENY.
+6. Mutating `ownerId` or `createdAt` on `/creations/{id}` update -> DENY.
+7. Public `get` on `/shares/{shareId}` when `active == false` -> DENY.
+8. Public `list` on `/shares` -> DENY.
+9. Submitting response to inactive/missing share -> DENY.
+10. Submitting response with `locked: false` -> DENY.
+11. Updating an existing locked response -> DENY.
+12. Uploading non-image or >5 MB file to Storage -> DENY.

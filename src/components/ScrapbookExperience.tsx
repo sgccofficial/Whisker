@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUpDown,
   ChevronLeft,
   ChevronRight,
   Image as ImageIcon,
@@ -25,15 +26,22 @@ import {
 import { getWhiskerPalette, TapeTone } from '../data/palettes';
 import { moveItem } from '../data/instanceStorage';
 import { EditorMode, InlineEditorProvider } from './InlineEditorContext';
-import { TapeTonePicker } from './InlineEditable';
+import { useBackHandler } from '../utils/backNavigation';
+import { EditableText, TapeTonePicker } from './InlineEditable';
 import { useExperienceHistory } from '../hooks/useExperienceHistory';
-import { ExperienceChrome, SimplePopover } from './ExperienceChrome';
+import { ExperienceChrome, PRIVACY_MESSAGE, SimplePopover } from './ExperienceChrome';
 import { MochiCharacter } from './Characters';
 import { WhiskerPageEnding } from './WhiskerPageEnding';
+import { WalletReorderSheet } from './WalletReorderSheet';
 
 interface ScrapbookExperienceProps {
   storageId: string;
   isFreshCopy?: boolean;
+  readOnlyRecipient?: boolean;
+  initialConfigOverride?: SavedScrapbookConfig;
+  onPersistConfig?: (next: SavedScrapbookConfig) => void;
+  onUploadPhotoFile?: (file: File) => Promise<string | null>;
+  shareButton?: React.ReactNode;
   onCreateOwnCopy: (newInstanceId: string) => void;
   onBackToCatalogue: () => void;
 }
@@ -69,24 +77,39 @@ function readAndShrinkImage(file: File): Promise<string> {
 export const ScrapbookExperience: React.FC<ScrapbookExperienceProps> = ({
   storageId,
   isFreshCopy = false,
+  readOnlyRecipient = false,
+  initialConfigOverride,
+  onPersistConfig,
+  onUploadPhotoFile,
+  shareButton,
   onCreateOwnCopy,
   onBackToCatalogue,
 }) => {
-  const [mode, setMode] = useState<EditorMode>(isFreshCopy ? 'edit' : 'preview');
-  const [initialConfig] = useState<SavedScrapbookConfig>(() => loadScrapbookConfig(storageId));
+  const [mode, setMode] = useState<EditorMode>(
+    readOnlyRecipient ? 'preview' : isFreshCopy ? 'edit' : 'preview'
+  );
+  const [initialConfig] = useState<SavedScrapbookConfig>(
+    () => initialConfigOverride ?? loadScrapbookConfig(storageId)
+  );
   const [progress, setProgress] = useState<ScrapbookProgress>(() =>
-    loadScrapbookProgress(storageId)
+    readOnlyRecipient ? { currentPage: 0, finished: false } : loadScrapbookProgress(storageId)
   );
   const [activeIdx, setActiveIdx] = useState<number>(() =>
     Math.min(progress.currentPage, Math.max(0, initialConfig.pages.length - 1))
   );
   const [slideDir, setSlideDir] = useState(1);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [reorderOpen, setReorderOpen] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const persistConfig = useCallback(
-    (next: SavedScrapbookConfig) => saveScrapbookConfig(storageId, next),
-    [storageId]
+    (next: SavedScrapbookConfig) => {
+      if (readOnlyRecipient) return;
+      saveScrapbookConfig(storageId, next);
+      onPersistConfig?.(next);
+    },
+    [readOnlyRecipient, storageId, onPersistConfig]
   );
 
   const {
@@ -98,7 +121,7 @@ export const ScrapbookExperience: React.FC<ScrapbookExperienceProps> = ({
     redo,
     commitGroup,
   } = useExperienceHistory<SavedScrapbookConfig>(`scrapbook:${storageId}`, initialConfig, {
-    enabled: true,
+    enabled: !readOnlyRecipient,
     onPersist: persistConfig,
   });
 
@@ -124,10 +147,19 @@ export const ScrapbookExperience: React.FC<ScrapbookExperienceProps> = ({
   const handleUploadPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !page) return;
+    setUploadingPhoto(true);
     try {
+      if (onUploadPhotoFile) {
+        const uploadedUrl = await onUploadPhotoFile(file);
+        if (uploadedUrl) {
+          patchPage(safeIdx, { photoSrc: uploadedUrl, photoAlt: page.title || 'Uploaded memory' });
+          return;
+        }
+      }
       const dataUrl = await readAndShrinkImage(file);
       patchPage(safeIdx, { photoSrc: dataUrl, photoAlt: page.title || 'Uploaded memory' });
     } finally {
+      setUploadingPhoto(false);
       e.target.value = '';
     }
   };
@@ -192,6 +224,30 @@ export const ScrapbookExperience: React.FC<ScrapbookExperienceProps> = ({
     onCreateOwnCopy(newId);
   };
 
+  const handleTopBack = (): boolean => {
+    if (reorderOpen) {
+      setReorderOpen(false);
+      return true;
+    }
+    if (progress.finished) {
+      const last = Math.max(0, config.pages.length - 1);
+      setActiveIdx(last);
+      updateProg({ currentPage: last, finished: false });
+      return true;
+    }
+    if (safeIdx > 0) {
+      const prev = safeIdx - 1;
+      setSlideDir(-1);
+      setActiveIdx(prev);
+      updateProg({ currentPage: prev, finished: false });
+      return true;
+    }
+    onBackToCatalogue();
+    return true;
+  };
+
+  useBackHandler(handleTopBack, true);
+
   return (
     <InlineEditorProvider mode={mode} onSelectionChange={commitGroup}>
       <div className="min-h-[100dvh] w-full bg-[#FBF8F1] text-[#2E2925] flex flex-col relative overflow-x-clip">
@@ -207,57 +263,61 @@ export const ScrapbookExperience: React.FC<ScrapbookExperienceProps> = ({
               updateProg({ ...progress, finished: false });
             }
           }}
-          onBack={onBackToCatalogue}
+          onBack={handleTopBack}
           canUndo={canUndo}
           canRedo={canRedo}
           onUndo={undo}
           onRedo={redo}
+          readOnly={readOnlyRecipient}
+          rightSlot={shareButton}
         />
 
         <main className="relative z-10 flex-1 w-full max-w-3xl mx-auto px-5 sm:px-8 py-8 sm:py-10 flex flex-col items-center">
-          {/* Header */}
-          <div className="text-center max-w-xl mb-7">
-            <p
-              className="text-xl text-[#8C8278]"
+          {/* Header — directly editable via EditableText in Edit mode */}
+          <div className="text-center max-w-xl w-full mb-7 space-y-1">
+            <EditableText
+              id="sb-eyebrow"
+              as="p"
+              label="Label"
+              placeholder="Add a short label"
+              maxLength={60}
+              value={config.eyebrow}
+              onChange={(next) =>
+                updateConfig((prev) => ({ ...prev, eyebrow: next }), {
+                  groupKey: 'sb-eyebrow',
+                })
+              }
+              className="text-xl text-[#8C8278] text-center"
               style={{ fontFamily: 'var(--font-handwritten)' }}
-            >
-              {config.eyebrow}
-            </p>
-            {mode === 'edit' ? (
-              <>
-                <input
-                  type="text"
-                  value={config.title}
-                  onChange={(e) =>
-                    updateConfig((prev) => ({ ...prev, title: e.target.value }), {
-                      groupKey: 'sb-title',
-                    })
-                  }
-                  className="mt-1 w-full text-center bg-transparent text-3xl sm:text-4xl font-medium border-b border-dashed border-[#2E2925]/20 pb-1 focus:outline-none"
-                  style={{ fontFamily: 'var(--font-serif-story)' }}
-                />
-                <input
-                  type="text"
-                  value={config.subtitle}
-                  onChange={(e) =>
-                    updateConfig((prev) => ({ ...prev, subtitle: e.target.value }), {
-                      groupKey: 'sb-sub',
-                    })
-                  }
-                  className="mt-2.5 w-full text-center bg-transparent text-sm text-[#645B53] border-b border-dashed border-[#2E2925]/15 pb-1 focus:outline-none"
-                />
-              </>
-            ) : (
-              <>
-                <h1
-                  className="mt-1 text-3xl sm:text-4xl font-medium tracking-tight"
-                  style={{ fontFamily: 'var(--font-serif-story)' }}
-                >
-                  {config.title}
-                </h1>
-                <p className="mt-2 text-sm sm:text-base text-[#645B53]">{config.subtitle}</p>
-              </>
-            )}
+            />
+            <EditableText
+              id="sb-title"
+              as="h1"
+              label="Scrapbook title"
+              maxLength={120}
+              value={config.title}
+              onChange={(next) =>
+                updateConfig((prev) => ({ ...prev, title: next }), {
+                  groupKey: 'sb-title',
+                })
+              }
+              className="text-3xl sm:text-4xl font-medium tracking-tight text-center"
+              style={{ fontFamily: 'var(--font-serif-story)' }}
+            />
+            <EditableText
+              id="sb-subtitle"
+              as="p"
+              label="Introduction"
+              placeholder="Add a short introduction"
+              maxLength={220}
+              value={config.subtitle}
+              onChange={(next) =>
+                updateConfig((prev) => ({ ...prev, subtitle: next }), {
+                  groupKey: 'sb-sub',
+                })
+              }
+              className="mt-1.5 text-sm sm:text-base text-[#645B53] text-center"
+            />
           </div>
 
           {progress.finished && mode === 'preview' ? (
@@ -297,7 +357,7 @@ export const ScrapbookExperience: React.FC<ScrapbookExperienceProps> = ({
                 </button>
               </div>
               <p className="mt-4 text-[11px] text-[#8C8278]">
-                Saved locally in this browser.
+                {PRIVACY_MESSAGE}
               </p>
             </motion.section>
           ) : (
@@ -467,11 +527,18 @@ export const ScrapbookExperience: React.FC<ScrapbookExperienceProps> = ({
                         />
                         <button
                           type="button"
+                          disabled={uploadingPhoto}
                           onClick={() => fileInputRef.current?.click()}
-                          className="inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-full bg-[#FFFDF8] border border-[#2E2925]/15 text-xs font-medium text-[#2E2925] hover:bg-[#F4EFE4]"
+                          className="inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-full bg-[#FFFDF8] border border-[#2E2925]/15 text-xs font-medium text-[#2E2925] hover:bg-[#F4EFE4] disabled:opacity-60"
                         >
                           <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>{page.photoSrc ? 'Replace photo' : 'Upload photo'}</span>
+                          <span>
+                            {uploadingPhoto
+                              ? 'Uploading…'
+                              : page.photoSrc
+                                ? 'Replace photo'
+                                : 'Upload photo'}
+                          </span>
                         </button>
                         <input
                           type="url"
@@ -510,47 +577,93 @@ export const ScrapbookExperience: React.FC<ScrapbookExperienceProps> = ({
                   </motion.article>
                 </AnimatePresence>
 
-                {/* Edit page actions */}
+                {/* Edit page actions + directly editable closing message */}
                 {mode === 'edit' && (
-                  <div className="mt-5 flex flex-wrap items-center justify-center gap-5 text-xs font-medium text-[#5C534B]">
-                    <button
-                      type="button"
-                      onClick={handleAddPage}
-                      className="inline-flex items-center gap-1.5 py-1.5 hover:text-[#2E2925]"
-                    >
-                      <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Add page</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={safeIdx === 0}
-                      onClick={() => handleMovePage(-1)}
-                      className="inline-flex items-center gap-1 py-1.5 disabled:opacity-35 hover:text-[#2E2925]"
-                    >
-                      <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Move earlier</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={safeIdx >= config.pages.length - 1}
-                      onClick={() => handleMovePage(1)}
-                      className="inline-flex items-center gap-1 py-1.5 disabled:opacity-35 hover:text-[#2E2925]"
-                    >
-                      <span>Move later</span>
-                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                    {config.pages.length > 1 && (
+                  <>
+                    <div className="mt-5 flex flex-wrap items-center justify-center gap-5 text-xs font-medium text-[#5C534B]">
                       <button
                         type="button"
-                        onClick={handleRemovePage}
-                        className="inline-flex items-center gap-1.5 py-1.5 text-[#9E5B5B] hover:text-[#7D3E3E]"
+                        onClick={handleAddPage}
+                        className="inline-flex items-center gap-1.5 py-1.5 hover:text-[#2E2925]"
                       >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Remove page</span>
+                        <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Add page</span>
                       </button>
-                    )}
-                  </div>
+                      {config.pages.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setReorderOpen(true)}
+                          className="inline-flex items-center gap-1.5 py-1.5 hover:text-[#2E2925]"
+                        >
+                          <ArrowUpDown className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Reorder</span>
+                        </button>
+                      )}
+                      {config.pages.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={handleRemovePage}
+                          className="inline-flex items-center gap-1.5 py-1.5 text-[#9E5B5B] hover:text-[#7D3E3E]"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Remove page</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="mt-8 w-full max-w-md text-center pt-5 border-t border-[#2E2925]/10 space-y-1.5">
+                      <p className="text-[11px] uppercase tracking-[0.12em] text-[#8C8278]">
+                        Closing note
+                      </p>
+                      <EditableText
+                        id="sb-closing-note"
+                        as="p"
+                        multiline
+                        label="Closing message"
+                        placeholder="Add a closing message"
+                        maxLength={280}
+                        value={config.closingNote}
+                        onChange={(next) =>
+                          updateConfig((prev) => ({ ...prev, closingNote: next }), {
+                            groupKey: 'sb-closing',
+                          })
+                        }
+                        className="text-sm sm:text-base text-[#645B53] leading-relaxed text-center"
+                      />
+                    </div>
+                  </>
                 )}
+                <WalletReorderSheet
+                  open={reorderOpen}
+                  title="Reorder"
+                  items={config.pages.map((p, i) => ({
+                    id: p.id,
+                    kicker: p.dateLabel || `Page ${String(i + 1).padStart(2, '0')}`,
+                    title: p.title || 'Untitled memory',
+                    secondary: p.caption,
+                    tone: p.tone,
+                    thumbnailSrc: p.photoSrc || undefined,
+                  }))}
+                  activeItemId={page?.id}
+                  onCancel={() => setReorderOpen(false)}
+                  onDone={(orderedIds) => {
+                    const currentId = page?.id;
+                    updateConfig((prev) => {
+                      const map = new Map(prev.pages.map((p) => [p.id, p]));
+                      const nextPages = orderedIds
+                        .map((id) => map.get(id))
+                        .filter((p): p is ScrapbookMemoryPage => Boolean(p));
+                      return nextPages.length === prev.pages.length
+                        ? { ...prev, pages: nextPages }
+                        : prev;
+                    });
+                    if (currentId) {
+                      const nextIdx = orderedIds.indexOf(currentId);
+                      if (nextIdx >= 0) setActiveIdx(nextIdx);
+                    }
+                    setReorderOpen(false);
+                  }}
+                />
 
                 {/* Navigation */}
                 <div className="mt-6 flex items-center justify-between gap-3">

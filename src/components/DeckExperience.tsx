@@ -49,6 +49,7 @@ import {
 } from './DeckCardContent';
 import { WhiskerPageEnding } from './WhiskerPageEnding';
 import { UndoRedoControls } from './UndoRedoControls';
+import { useBackHandler } from '../utils/backNavigation';
 import { DeckReorderSheet } from './DeckReorderSheet';
 import { useExperienceHistory } from '../hooks/useExperienceHistory';
 
@@ -56,6 +57,13 @@ interface DeckExperienceProps {
   deck: DeckTemplateContent;
   storageDeckId?: string;
   isFreshCopy?: boolean;
+  readOnlyRecipient?: boolean;
+  initialStateOverride?: SavedDeckState;
+  initialRecipientAnswers?: DeckPlayProgress;
+  initiallyCompleted?: boolean;
+  onPersistState?: (next: SavedDeckState) => void;
+  onSubmitRecipientAnswers?: (answers: DeckPlayProgress) => Promise<void> | void;
+  shareButton?: React.ReactNode;
   onCreateOwnCopy?: (newInstanceId: string, templateDeckId: string) => void;
   onBackToCatalogue: () => void;
   onBackHome: () => void;
@@ -74,6 +82,13 @@ interface DeckInnerProps {
   deck: DeckTemplateContent;
   storageDeckId: string;
   isFreshCopy?: boolean;
+  readOnlyRecipient?: boolean;
+  initialStateOverride?: SavedDeckState;
+  initialRecipientAnswers?: DeckPlayProgress;
+  initiallyCompleted?: boolean;
+  onPersistState?: (next: SavedDeckState) => void;
+  onSubmitRecipientAnswers?: (answers: DeckPlayProgress) => Promise<void> | void;
+  shareButton?: React.ReactNode;
   onCreateOwnCopy?: (newInstanceId: string, templateDeckId: string) => void;
   editorMode: EditorMode;
   onChangeEditorMode: (mode: EditorMode) => void;
@@ -85,15 +100,23 @@ const DeckExperienceInner: React.FC<DeckInnerProps> = ({
   deck,
   storageDeckId,
   isFreshCopy = false,
+  readOnlyRecipient = false,
+  initialStateOverride,
+  initialRecipientAnswers,
+  initiallyCompleted = false,
+  onPersistState,
+  onSubmitRecipientAnswers,
+  shareButton,
   onCreateOwnCopy,
   editorMode,
   onChangeEditorMode,
   onBackToCatalogue,
 }) => {
-  const { isEditMode, selectedId, selectElement, clearSelection } = useInlineEditor();
+  const { isEditMode: rawEditMode, selectedId, selectElement, clearSelection } = useInlineEditor();
+  const isEditMode = readOnlyRecipient ? false : rawEditMode;
 
   const [initialDeckState] = useState<SavedDeckState>(() =>
-    loadDeckState(deck, storageDeckId)
+    initialStateOverride ?? loadDeckState(deck, storageDeckId)
   );
   const {
     state: deckState,
@@ -105,19 +128,24 @@ const DeckExperienceInner: React.FC<DeckInnerProps> = ({
     commitGroup: commitDeckHistoryGroup,
     resetHistory: resetDeckHistory,
   } = useExperienceHistory<SavedDeckState>(`deck:${storageDeckId}`, initialDeckState, {
+    enabled: !readOnlyRecipient,
     onPersist: (next) => {
+      if (readOnlyRecipient) return;
       saveDeckState(storageDeckId, next);
+      onPersistState?.(next);
       setSaveNotice('saved');
     },
   });
 
   const [playProgress, setPlayProgress] = useState<DeckPlayProgress>(() =>
-    loadDeckPlayProgress(storageDeckId)
+    initialRecipientAnswers ?? loadDeckPlayProgress(storageDeckId)
   );
   // Session-only card ID order when shuffled in Preview mode (preserves saved custom order)
   const [previewOrderIds, setPreviewOrderIds] = useState<string[] | null>(null);
 
-  const [completed, setCompleted] = useState(false);
+  const [completed, setCompleted] = useState(initiallyCompleted);
+  const [hasSubmittedLocked, setHasSubmittedLocked] = useState(initiallyCompleted);
+  const [submittingAnswers, setSubmittingAnswers] = useState(false);
   const [showComparison, setShowComparison] = useState(false);
   const [compareIndex, setCompareIndex] = useState(0);
   const [compareDirection, setCompareDirection] = useState<1 | -1>(1);
@@ -281,9 +309,25 @@ const DeckExperienceInner: React.FC<DeckInnerProps> = ({
     });
   }, [activeCard, clearSelection, markCardRevealed]);
 
-  const handleNext = useCallback(() => {
+  const handleNext = useCallback(async () => {
     clearSelection();
     if (safeIndex + 1 >= totalCards) {
+      if (readOnlyRecipient && hasSubmittedLocked) {
+        setCompleted(true);
+        setIsFlipped(false);
+        return;
+      }
+      if (readOnlyRecipient && onSubmitRecipientAnswers && !submittingAnswers) {
+        setSubmittingAnswers(true);
+        try {
+          await onSubmitRecipientAnswers(playProgress);
+          setHasSubmittedLocked(true);
+        } finally {
+          setSubmittingAnswers(false);
+        }
+      } else if (readOnlyRecipient) {
+        setHasSubmittedLocked(true);
+      }
       setCompleted(true);
       setIsFlipped(false);
       return;
@@ -291,7 +335,16 @@ const DeckExperienceInner: React.FC<DeckInnerProps> = ({
     setDirection(1);
     setIsFlipped(false);
     setCurrentIndex(Math.min(safeIndex + 1, totalCards - 1));
-  }, [safeIndex, totalCards, clearSelection]);
+  }, [
+    safeIndex,
+    totalCards,
+    clearSelection,
+    readOnlyRecipient,
+    hasSubmittedLocked,
+    onSubmitRecipientAnswers,
+    submittingAnswers,
+    playProgress,
+  ]);
 
   const handlePrev = useCallback(() => {
     if (safeIndex <= 0) return;
@@ -316,6 +369,7 @@ const DeckExperienceInner: React.FC<DeckInnerProps> = ({
   );
 
   const handleRestart = useCallback(() => {
+    if (readOnlyRecipient && hasSubmittedLocked) return;
     clearSelection();
     setDirection(-1);
     setCurrentIndex(0);
@@ -328,7 +382,7 @@ const DeckExperienceInner: React.FC<DeckInnerProps> = ({
     const empty = createEmptyPlayProgress();
     setPlayProgress(empty);
     saveDeckPlayProgress(storageDeckId, empty);
-  }, [clearSelection, storageDeckId]);
+  }, [clearSelection, storageDeckId, readOnlyRecipient, hasSubmittedLocked]);
 
   const handleMakeOwnCopy = useCallback(() => {
     clearSelection();
@@ -625,7 +679,7 @@ const DeckExperienceInner: React.FC<DeckInnerProps> = ({
         return;
       }
 
-      if (isEditMode) {
+      if (!readOnlyRecipient) {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
           e.preventDefault();
           if (e.shiftKey) {
@@ -638,9 +692,10 @@ const DeckExperienceInner: React.FC<DeckInnerProps> = ({
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
           e.preventDefault();
           handleRedo();
+          return;
         }
-        return;
       }
+      if (isEditMode) return;
 
       if (completed) return;
       if (e.key === 'ArrowRight') {
@@ -660,7 +715,7 @@ const DeckExperienceInner: React.FC<DeckInnerProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [completed, isEditMode, handleNext, handlePrev, handleToggleFlip, handleUndo, handleRedo]);
+  }, [completed, isEditMode, readOnlyRecipient, handleNext, handlePrev, handleToggleFlip, handleUndo, handleRedo]);
 
   const handleCardDragEnd = (
     _event: MouseEvent | TouchEvent | PointerEvent,
@@ -764,82 +819,118 @@ const DeckExperienceInner: React.FC<DeckInnerProps> = ({
     totalCards,
   ]);
 
+  const handleDeckBack = useCallback((): boolean => {
+    if (showComparison) {
+      if (compareIndex > 0) {
+        setCompareDirection(-1);
+        setCompareIndex((idx) => Math.max(0, idx - 1));
+        return true;
+      }
+      setShowComparison(false);
+      return true;
+    }
+    if (completed) {
+      setCompleted(false);
+      setCurrentIndex(Math.max(0, totalCards - 1));
+      return true;
+    }
+    if (safeIndex > 0) {
+      handlePrev();
+      return true;
+    }
+    onBackToCatalogue();
+    return true;
+  }, [showComparison, compareIndex, completed, totalCards, safeIndex, handlePrev, onBackToCatalogue]);
+
+  useBackHandler(handleDeckBack, true);
+
   return (
     <div className="min-h-[100dvh] w-full bg-[#FBF8F1] text-[#2E2925] flex flex-col relative overflow-x-clip">
       <div className="fixed inset-0 pointer-events-none paper-grain z-0" aria-hidden="true" />
 
-      {/* Compact single-row top navigation with Edit | Preview toggle */}
+      {/* Compact balanced top navigation with Edit | Preview and stacked Undo/Redo + Share */}
       <header
         data-editor-top-bar="true"
-        className="sticky top-0 z-30 bg-[#FBF8F1]/92 backdrop-blur-sm border-b border-[#2E2925]/8 pt-[env(safe-area-inset-top)]"
+        className="sticky top-0 z-30 bg-[#FBF8F1]/92 backdrop-blur-sm border-b border-[#2E2925]/8 px-3 sm:px-5 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5"
       >
-        <div className="relative max-w-5xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={onBackToCatalogue}
-            aria-label="Back to catalogue"
-            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-full bg-[#FFFDF8] border border-[#2E2925]/10 text-[#5C534B] hover:text-[#2E2925] hover:bg-[#F4EFE4] transition-colors shadow-2xs shrink-0"
-          >
-            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          </button>
-
-          {/* Edit / Preview Segmented Switch (true centred) */}
-          <div className="absolute left-1/2 -translate-x-1/2 flex items-center">
-            <div
-              role="group"
-              aria-label="Deck editor mode"
-              className="inline-flex items-center p-1 rounded-full bg-[#EFE9DD] border border-[#2E2925]/10"
+        <div className="w-full max-w-5xl mx-auto grid grid-cols-[1fr_auto_1fr] items-start gap-2">
+          <div className="justify-self-start pt-0.5">
+            <button
+              type="button"
+              onClick={handleDeckBack}
+              aria-label="Back"
+              className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] rounded-full bg-[#FFFDF8] border border-[#2E2925]/10 text-[#5C534B] hover:text-[#2E2925] hover:bg-[#F4EFE4] transition-colors shadow-2xs shrink-0"
             >
-              <button
-                type="button"
-                aria-pressed={editorMode === 'edit'}
-                onClick={() => onChangeEditorMode('edit')}
-                className={`inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
-                  editorMode === 'edit'
-                    ? 'bg-[#2E2925] text-[#FFFDF8] shadow-xs'
-                    : 'text-[#5C534B] hover:text-[#2E2925]'
-                }`}
-              >
-                <Pencil className="w-3 h-3" aria-hidden="true" />
-                <span>Edit</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={editorMode === 'preview'}
-                onClick={() => onChangeEditorMode('preview')}
-                className={`inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
-                  editorMode === 'preview'
-                    ? 'bg-[#2E2925] text-[#FFFDF8] shadow-xs'
-                    : 'text-[#5C534B] hover:text-[#2E2925]'
-                }`}
-              >
-                <Eye className="w-3 h-3" aria-hidden="true" />
-                <span>Preview</span>
-              </button>
-            </div>
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            </button>
           </div>
 
-          <div className="min-w-[44px] flex justify-end items-center gap-2 shrink-0">
-            {isEditMode && (
+          <div className="justify-self-center pt-0.5">
+            {!readOnlyRecipient && (
+              <div
+                role="group"
+                aria-label="Deck editor mode"
+                className="inline-flex items-center p-1 rounded-full bg-[#EFE9DD] border border-[#2E2925]/10"
+              >
+                <button
+                  type="button"
+                  aria-pressed={editorMode === 'edit'}
+                  onClick={() => onChangeEditorMode('edit')}
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 min-h-[32px] sm:min-h-[34px] px-2.5 sm:px-3.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
+                    editorMode === 'edit'
+                      ? 'bg-[#2E2925] text-[#FFFDF8] shadow-xs'
+                      : 'text-[#5C534B] hover:text-[#2E2925]'
+                  }`}
+                >
+                  <Pencil className="w-3 h-3" aria-hidden="true" />
+                  <span>Edit</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={editorMode === 'preview'}
+                  onClick={() => onChangeEditorMode('preview')}
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 min-h-[32px] sm:min-h-[34px] px-2.5 sm:px-3.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
+                    editorMode === 'preview'
+                      ? 'bg-[#2E2925] text-[#FFFDF8] shadow-xs'
+                      : 'text-[#5C534B] hover:text-[#2E2925]'
+                  }`}
+                >
+                  <Eye className="w-3 h-3" aria-hidden="true" />
+                  <span>Preview</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="justify-self-end flex flex-col items-center gap-1.5 w-[82px] sm:w-[88px] shrink-0">
+            {!readOnlyRecipient && (
               <>
-                {saveNotice === 'saved' && (
-                  <span
-                    role="status"
-                    className="hidden md:inline-flex items-center min-h-[34px] px-3 rounded-full bg-[#FFFDF8] border border-[#2E2925]/8 text-[11px] text-[#5B7859] whitespace-nowrap"
-                  >
-                    Saved
-                  </span>
-                )}
                 <UndoRedoControls
                   canUndo={canUndo}
                   canRedo={canRedo}
                   onUndo={handleUndo}
                   onRedo={handleRedo}
                 />
+                {shareButton && (
+                  <div className="w-full flex items-center justify-center">
+                    {shareButton}
+                  </div>
+                )}
               </>
             )}
           </div>
         </div>
+
+        {isEditMode && saveNotice === 'saved' && (
+          <div className="w-full max-w-5xl mx-auto flex justify-center pt-1">
+            <span
+              role="status"
+              className="inline-flex items-center min-h-[26px] px-2.5 rounded-full bg-[#FFFDF8] border border-[#2E2925]/8 text-[11px] text-[#5B7859] whitespace-nowrap"
+            >
+              Saved
+            </span>
+          </div>
+        )}
       </header>
 
       <main className="relative z-10 flex-1 w-full max-w-3xl mx-auto px-5 sm:px-8 py-6 sm:py-10 pb-[max(1.5rem,env(safe-area-inset-bottom))] flex flex-col">
@@ -859,8 +950,7 @@ const DeckExperienceInner: React.FC<DeckInnerProps> = ({
                   className="w-full mb-4 rounded-xl bg-[#F3F8F2] border border-[#6C8E68]/22 px-3.5 py-2.5 flex items-center justify-between gap-3 text-left text-xs text-[#3C563B]"
                 >
                   <span className="leading-snug">
-                    Fresh copy started on this device. Separate from the original and saved
-                    locally in this browser.
+                    Fresh copy started. Your data stays private.
                   </span>
                   <button
                     type="button"
@@ -887,6 +977,23 @@ const DeckExperienceInner: React.FC<DeckInnerProps> = ({
                   className="text-2xl sm:text-3xl font-medium text-[#2E2925] text-center"
                   style={{ fontFamily: 'var(--font-serif-story)' }}
                 />
+
+                {(deckState.introMessage || isEditMode) && (
+                  <div className="max-w-md mx-auto">
+                    <EditableText
+                      id="deck-intro-message"
+                      as="p"
+                      label="Introductory message"
+                      placeholder="Add a short intro line"
+                      maxLength={240}
+                      value={deckState.introMessage}
+                      onChange={(next) =>
+                        persistDeck((prev) => ({ ...prev, introMessage: next }), 'deck-intro')
+                      }
+                      className="text-xs sm:text-sm text-[#645B53] text-center leading-relaxed"
+                    />
+                  </div>
+                )}
 
                 {(deckState.recipientNote || isEditMode) && (
                   <div className="max-w-xs mx-auto">
@@ -1386,8 +1493,9 @@ const DeckExperienceInner: React.FC<DeckInnerProps> = ({
                       </button>
                     </div>
                   )}
+
                 </div>
-              ) : (
+              ) : readOnlyRecipient ? null : (
                 <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs text-[#7B7167]">
                   <>
                     <button
@@ -1528,16 +1636,42 @@ const DeckExperienceInner: React.FC<DeckInnerProps> = ({
                         <ArrowLeft className="w-4 h-4" aria-hidden="true" />
                       </button>
 
-                      <div className="text-center min-w-0 px-2">
-                        <h2
-                          className="text-xl sm:text-2xl font-medium text-[#2E2925] truncate"
+                      <div className="text-center min-w-0 px-2 flex-1">
+                        <EditableText
+                          id="deck-compare-heading"
+                          as="h2"
+                          label="Comparison heading"
+                          maxLength={80}
+                          value={deckState.compareHeading || 'Compare Choices'}
+                          onChange={(next) =>
+                            persistDeck(
+                              (prev) => ({ ...prev, compareHeading: next }),
+                              'deck-cmp-head'
+                            )
+                          }
+                          className="text-xl sm:text-2xl font-medium text-[#2E2925] truncate text-center"
                           style={{ fontFamily: 'var(--font-serif-story)' }}
-                        >
-                          Compare Choices
-                        </h2>
-                        <p className="text-[11px] text-[#7B7167] tabular-nums">
-                          {deckState.title} · Card {safeCompareIdx + 1} of {totalCards}
-                        </p>
+                        />
+                        <div className="text-[11px] text-[#7B7167] tabular-nums flex items-center justify-center gap-1 flex-wrap">
+                          <EditableText
+                            id="deck-compare-desc"
+                            as="span"
+                            label="Comparison description"
+                            maxLength={120}
+                            value={deckState.compareDescription || deckState.title}
+                            onChange={(next) =>
+                              persistDeck(
+                                (prev) => ({ ...prev, compareDescription: next }),
+                                'deck-cmp-desc'
+                              )
+                            }
+                            className="text-[11px] text-[#7B7167]"
+                          />
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            Card {safeCompareIdx + 1} of {totalCards}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="w-11 shrink-0" aria-hidden="true" />
@@ -1659,8 +1793,7 @@ const DeckExperienceInner: React.FC<DeckInnerProps> = ({
                     </div>
 
                     <p className="mt-5 text-[11px] text-[#8C8278] text-center max-w-sm leading-relaxed">
-                      Answers shown reflect what is saved locally in this browser. Deck
-                      responses do not sync across devices.
+                      Your data stays private.
                     </p>
 
                     <WhiskerPageEnding className="mt-16 sm:mt-20 w-full" />
@@ -1729,13 +1862,25 @@ const DeckExperienceInner: React.FC<DeckInnerProps> = ({
                     />
                   </div>
 
-                  {deckState.recipientNote && (
-                    <p
-                      className="mt-5 text-2xl text-[#B56E6E]"
-                      style={{ fontFamily: 'var(--font-handwritten)' }}
-                    >
-                      {deckState.recipientNote}
-                    </p>
+                  {(deckState.recipientNote || isEditMode) && (
+                    <div className="mt-5 max-w-xs mx-auto">
+                      <EditableText
+                        id="deck-complete-recipient-note"
+                        as="p"
+                        label="Dedication"
+                        placeholder="Add dedication"
+                        maxLength={90}
+                        value={deckState.recipientNote}
+                        onChange={(next) =>
+                          persistDeck(
+                            (prev) => ({ ...prev, recipientNote: next }),
+                            'deck-dedication'
+                          )
+                        }
+                        className="text-2xl text-[#B56E6E] text-center"
+                        style={{ fontFamily: 'var(--font-handwritten)' }}
+                      />
+                    </div>
                   )}
 
                   <p className="mt-6 text-xs sm:text-sm text-[#7B7167] leading-relaxed max-w-sm mx-auto">
@@ -1787,14 +1932,18 @@ const DeckExperienceInner: React.FC<DeckInnerProps> = ({
 
 export const DeckExperience: React.FC<DeckExperienceProps> = (props) => {
   const [editorMode, setEditorMode] = useState<EditorMode>('preview');
+  const effectiveMode: EditorMode = props.readOnlyRecipient ? 'preview' : editorMode;
   const storageDeckId = props.storageDeckId ?? props.deck.id;
   return (
-    <InlineEditorProvider mode={editorMode}>
+    <InlineEditorProvider mode={effectiveMode}>
       <DeckExperienceInner
         {...props}
         storageDeckId={storageDeckId}
-        editorMode={editorMode}
-        onChangeEditorMode={setEditorMode}
+        editorMode={effectiveMode}
+        onChangeEditorMode={(next) => {
+          if (props.readOnlyRecipient) return;
+          setEditorMode(next);
+        }}
       />
     </InlineEditorProvider>
   );

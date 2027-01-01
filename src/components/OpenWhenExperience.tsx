@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUpDown,
   Check,
   Mail,
   MailOpen,
@@ -24,15 +25,21 @@ import {
 import { getWhiskerPalette, TapeTone } from '../data/palettes';
 import { moveItem } from '../data/instanceStorage';
 import { EditorMode, InlineEditorProvider } from './InlineEditorContext';
-import { TapeTonePicker } from './InlineEditable';
+import { EditableText, TapeTonePicker } from './InlineEditable';
+import { useBackHandler } from '../utils/backNavigation';
 import { useExperienceHistory } from '../hooks/useExperienceHistory';
-import { ExperienceChrome, SimplePopover } from './ExperienceChrome';
+import { ExperienceChrome, PRIVACY_MESSAGE, SimplePopover } from './ExperienceChrome';
 import { MochiCharacter } from './Characters';
 import { WhiskerPageEnding } from './WhiskerPageEnding';
+import { WalletReorderSheet } from './WalletReorderSheet';
 
 interface OpenWhenExperienceProps {
   storageId: string;
   isFreshCopy?: boolean;
+  readOnlyRecipient?: boolean;
+  initialConfigOverride?: SavedOpenWhenConfig;
+  onPersistConfig?: (next: SavedOpenWhenConfig) => void;
+  shareButton?: React.ReactNode;
   onCreateOwnCopy: (newInstanceId: string) => void;
   onBackToCatalogue: () => void;
 }
@@ -40,20 +47,33 @@ interface OpenWhenExperienceProps {
 export const OpenWhenExperience: React.FC<OpenWhenExperienceProps> = ({
   storageId,
   isFreshCopy = false,
+  readOnlyRecipient = false,
+  initialConfigOverride,
+  onPersistConfig,
+  shareButton,
   onCreateOwnCopy,
   onBackToCatalogue,
 }) => {
-  const [mode, setMode] = useState<EditorMode>(isFreshCopy ? 'edit' : 'preview');
-  const [initialConfig] = useState<SavedOpenWhenConfig>(() => loadOpenWhenConfig(storageId));
+  const [mode, setMode] = useState<EditorMode>(
+    readOnlyRecipient ? 'preview' : isFreshCopy ? 'edit' : 'preview'
+  );
+  const [initialConfig] = useState<SavedOpenWhenConfig>(
+    () => initialConfigOverride ?? loadOpenWhenConfig(storageId)
+  );
   const [progress, setProgress] = useState<OpenWhenProgress>(() =>
-    loadOpenWhenProgress(storageId)
+    readOnlyRecipient ? { openedIds: [] } : loadOpenWhenProgress(storageId)
   );
   const [activeEnvelopeId, setActiveEnvelopeId] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [reorderOpen, setReorderOpen] = useState(false);
 
   const persistConfig = useCallback(
-    (next: SavedOpenWhenConfig) => saveOpenWhenConfig(storageId, next),
-    [storageId]
+    (next: SavedOpenWhenConfig) => {
+      if (readOnlyRecipient) return;
+      saveOpenWhenConfig(storageId, next);
+      onPersistConfig?.(next);
+    },
+    [readOnlyRecipient, storageId, onPersistConfig]
   );
 
   const {
@@ -65,7 +85,7 @@ export const OpenWhenExperience: React.FC<OpenWhenExperienceProps> = ({
     redo,
     commitGroup,
   } = useExperienceHistory<SavedOpenWhenConfig>(`open-when:${storageId}`, initialConfig, {
-    enabled: true,
+    enabled: !readOnlyRecipient,
     onPersist: persistConfig,
   });
 
@@ -141,14 +161,17 @@ export const OpenWhenExperience: React.FC<OpenWhenExperienceProps> = ({
     onCreateOwnCopy(newId);
   };
 
-  const handleTopBack = () => {
+  const handleTopBack = (): boolean => {
     if (activeEnvelope) {
       setPaletteOpen(false);
       setActiveEnvelopeId(null);
-      return;
+      return true;
     }
     onBackToCatalogue();
+    return true;
   };
+
+  useBackHandler(handleTopBack, true);
 
   return (
     <InlineEditorProvider mode={mode} onSelectionChange={commitGroup}>
@@ -168,6 +191,8 @@ export const OpenWhenExperience: React.FC<OpenWhenExperienceProps> = ({
           canRedo={canRedo}
           onUndo={undo}
           onRedo={redo}
+          readOnly={readOnlyRecipient}
+          rightSlot={shareButton}
         />
 
         <main className="relative z-10 flex-1 w-full max-w-4xl mx-auto px-5 sm:px-8 py-8 sm:py-12">
@@ -368,24 +393,16 @@ export const OpenWhenExperience: React.FC<OpenWhenExperienceProps> = ({
 
                       {mode === 'edit' && (
                         <div className="mt-5 flex flex-wrap items-center justify-center gap-5 text-xs font-medium text-[#5C534B]">
-                          <button
-                            type="button"
-                            disabled={activeIndex <= 0}
-                            onClick={() => handleMoveEnvelope(activeIndex, -1)}
-                            className="inline-flex items-center gap-1 py-1.5 disabled:opacity-35 hover:text-[#2E2925]"
-                          >
-                            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Move earlier</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={activeIndex >= config.envelopes.length - 1}
-                            onClick={() => handleMoveEnvelope(activeIndex, 1)}
-                            className="inline-flex items-center gap-1 py-1.5 disabled:opacity-35 hover:text-[#2E2925]"
-                          >
-                            <span>Move later</span>
-                            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
+                          {config.envelopes.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setReorderOpen(true)}
+                              className="inline-flex items-center gap-1.5 py-1.5 hover:text-[#2E2925]"
+                            >
+                              <ArrowUpDown className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Reorder</span>
+                            </button>
+                          )}
                           {config.envelopes.length > 1 && (
                             <button
                               type="button"
@@ -398,6 +415,31 @@ export const OpenWhenExperience: React.FC<OpenWhenExperienceProps> = ({
                           )}
                         </div>
                       )}
+                      <WalletReorderSheet
+                        open={reorderOpen}
+                        title="Reorder"
+                        items={config.envelopes.map((env) => ({
+                          id: env.id,
+                          kicker: env.subtitle,
+                          title: env.title,
+                          secondary: env.body,
+                          tone: env.tone,
+                        }))}
+                        activeItemId={activeEnvelope.id}
+                        onCancel={() => setReorderOpen(false)}
+                        onDone={(orderedIds) => {
+                          updateConfig((prev) => {
+                            const map = new Map(prev.envelopes.map((e) => [e.id, e]));
+                            const next = orderedIds
+                              .map((id) => map.get(id))
+                              .filter((e): e is OpenWhenEnvelope => Boolean(e));
+                            return next.length === prev.envelopes.length
+                              ? { ...prev, envelopes: next }
+                              : prev;
+                          });
+                          setReorderOpen(false);
+                        }}
+                      />
 
                       <div className="mt-7 flex justify-center">
                         <button
@@ -425,50 +467,51 @@ export const OpenWhenExperience: React.FC<OpenWhenExperienceProps> = ({
                 exit={{ opacity: 0, y: -10 }}
                 transition={{ duration: 0.24 }}
               >
-                <div className="text-center max-w-xl mx-auto">
-                  <p
-                    className="text-xl text-[#8C8278]"
+                <div className="text-center max-w-xl w-full mx-auto space-y-1">
+                  <EditableText
+                    id="ow-main-eyebrow"
+                    as="p"
+                    label="Label"
+                    placeholder="Add a short label"
+                    maxLength={60}
+                    value={config.eyebrow}
+                    onChange={(next) =>
+                      updateConfig((prev) => ({ ...prev, eyebrow: next }), {
+                        groupKey: 'ow-main-eyebrow',
+                      })
+                    }
+                    className="text-xl text-[#8C8278] text-center"
                     style={{ fontFamily: 'var(--font-handwritten)' }}
-                  >
-                    {config.eyebrow}
-                  </p>
-                  {mode === 'edit' ? (
-                    <>
-                      <input
-                        type="text"
-                        value={config.title}
-                        onChange={(e) =>
-                          updateConfig((prev) => ({ ...prev, title: e.target.value }), {
-                            groupKey: 'ow-main-title',
-                          })
-                        }
-                        className="mt-1 w-full text-center bg-transparent text-3xl sm:text-4xl font-medium border-b border-dashed border-[#2E2925]/20 pb-1 focus:outline-none"
-                        style={{ fontFamily: 'var(--font-serif-story)' }}
-                      />
-                      <input
-                        type="text"
-                        value={config.subtitle}
-                        onChange={(e) =>
-                          updateConfig((prev) => ({ ...prev, subtitle: e.target.value }), {
-                            groupKey: 'ow-main-sub',
-                          })
-                        }
-                        className="mt-3 w-full text-center bg-transparent text-sm text-[#645B53] border-b border-dashed border-[#2E2925]/15 pb-1 focus:outline-none"
-                      />
-                    </>
-                  ) : (
-                    <>
-                      <h1
-                        className="mt-1 text-3xl sm:text-4xl font-medium tracking-tight"
-                        style={{ fontFamily: 'var(--font-serif-story)' }}
-                      >
-                        {config.title}
-                      </h1>
-                      <p className="mt-2.5 text-sm sm:text-base text-[#645B53] leading-relaxed">
-                        {config.subtitle}
-                      </p>
-                    </>
-                  )}
+                  />
+                  <EditableText
+                    id="ow-main-title"
+                    as="h1"
+                    label="Bundle title"
+                    maxLength={120}
+                    value={config.title}
+                    onChange={(next) =>
+                      updateConfig((prev) => ({ ...prev, title: next }), {
+                        groupKey: 'ow-main-title',
+                      })
+                    }
+                    className="text-3xl sm:text-4xl font-medium tracking-tight text-center"
+                    style={{ fontFamily: 'var(--font-serif-story)' }}
+                  />
+                  <EditableText
+                    id="ow-main-subtitle"
+                    as="p"
+                    multiline
+                    label="Instructions"
+                    placeholder="Add instructions"
+                    maxLength={240}
+                    value={config.subtitle}
+                    onChange={(next) =>
+                      updateConfig((prev) => ({ ...prev, subtitle: next }), {
+                        groupKey: 'ow-main-sub',
+                      })
+                    }
+                    className="mt-1.5 text-sm sm:text-base text-[#645B53] leading-relaxed text-center"
+                  />
                   <p className="mt-3 text-xs text-[#8C8278] tabular-nums">
                     {mode === 'edit'
                       ? `${config.envelopes.length} envelopes · Tap any envelope to edit its note`
@@ -565,7 +608,7 @@ export const OpenWhenExperience: React.FC<OpenWhenExperienceProps> = ({
                 </div>
 
                 {mode === 'edit' && (
-                  <div className="mt-7 flex justify-center">
+                  <div className="mt-7 flex flex-col items-center gap-6">
                     <button
                       type="button"
                       onClick={handleAddEnvelope}
@@ -574,6 +617,37 @@ export const OpenWhenExperience: React.FC<OpenWhenExperienceProps> = ({
                       <Plus className="w-4 h-4" aria-hidden="true" />
                       <span>Add envelope</span>
                     </button>
+
+                    <div className="w-full max-w-md rounded-2xl border border-[#2E2925]/12 bg-[#FFFDF8] p-4 space-y-2.5">
+                      <p className="text-[10px] uppercase tracking-[0.12em] text-[#7B7167]">
+                        Closing message (shown once all envelopes are opened)
+                      </p>
+                      <input
+                        type="text"
+                        value={config.completionHeading}
+                        onChange={(e) =>
+                          updateConfig(
+                            (prev) => ({ ...prev, completionHeading: e.target.value }),
+                            { groupKey: 'ow-comp-head' }
+                          )
+                        }
+                        aria-label="Closing heading"
+                        className="w-full bg-transparent text-lg font-medium border-b border-dashed border-[#2E2925]/20 pb-1 focus:outline-none"
+                        style={{ fontFamily: 'var(--font-serif-story)' }}
+                      />
+                      <textarea
+                        value={config.completionMessage}
+                        onChange={(e) =>
+                          updateConfig(
+                            (prev) => ({ ...prev, completionMessage: e.target.value }),
+                            { groupKey: 'ow-comp-msg' }
+                          )
+                        }
+                        rows={2}
+                        aria-label="Closing message"
+                        className="w-full bg-transparent text-xs text-[#645B53] focus:outline-none resize-y"
+                      />
+                    </div>
                   </div>
                 )}
 
@@ -620,7 +694,7 @@ export const OpenWhenExperience: React.FC<OpenWhenExperienceProps> = ({
                       Make One for Yourself
                     </button>
                     <p className="text-[11px] text-[#8C8278]">
-                      Saved locally in this browser.
+                      {PRIVACY_MESSAGE}
                     </p>
                   </div>
                 )}

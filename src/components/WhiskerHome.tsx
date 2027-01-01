@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowRight, ArrowUpRight, UserRound } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
 import {
-  EXPERIENCE_TEMPLATES,
   ExperienceFormatId,
   ExperienceTemplate,
   FORMAT_CATEGORIES,
@@ -101,6 +101,15 @@ export const WhiskerHome: React.FC<WhiskerHomeProps> = ({
   onLaunchTemplate,
 }) => {
   const featuredTemplates = getFeaturedTemplates();
+  const { user, profile } = useAuth();
+  const avatarUrl = (user ? (profile ? profile.photoURL : user.photoURL || '') : '').trim();
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
+
+  useEffect(() => {
+    setAvatarLoadError(false);
+  }, [avatarUrl]);
+
+  const showAvatar = Boolean(avatarUrl && !avatarLoadError);
 
   return (
     <div className="min-h-[100dvh] w-full bg-[#FBF8F1] text-[#2E2925] flex flex-col relative overflow-x-clip">
@@ -112,11 +121,21 @@ export const WhiskerHome: React.FC<WhiskerHomeProps> = ({
         <button
           type="button"
           onClick={onOpenAccount}
-          aria-label="Your account"
-          title="Your space"
-          className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-full bg-[#FFFDF8] border border-[#2E2925]/14 text-[#2E2925] hover:bg-[#F2ECE1] hover:border-[#2E2925]/25 transition-colors shadow-2xs shrink-0"
+          aria-label="My Account"
+          title="My Account"
+          className="inline-flex items-center justify-center w-[44px] h-[44px] rounded-full bg-[#FFFDF8] border border-[#2E2925]/14 text-[#2E2925] hover:bg-[#F2ECE1] hover:border-[#2E2925]/25 transition-colors shadow-2xs shrink-0 overflow-hidden"
         >
-          <UserRound className="w-5 h-5" aria-hidden="true" />
+          {showAvatar ? (
+            <img
+              src={avatarUrl}
+              alt=""
+              referrerPolicy="no-referrer"
+              onError={() => setAvatarLoadError(true)}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <UserRound className="w-5 h-5" aria-hidden="true" />
+          )}
         </button>
       </div>
 
@@ -160,27 +179,13 @@ export const WhiskerHome: React.FC<WhiskerHomeProps> = ({
           aria-label="Featured experiences"
           className="max-w-6xl mx-auto px-5 sm:px-8 py-12 sm:py-16 border-t border-[#2E2925]/8"
         >
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
-            <div>
-              <h2
-                className="text-2xl sm:text-3xl font-medium text-[#2E2925]"
-                style={{ fontFamily: 'var(--font-serif-story)' }}
-              >
-                Featured experiences
-              </h2>
-              <p className="mt-1.5 text-sm sm:text-base text-[#645B53]">
-                Ready to open, personalize, and enjoy right now.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={onOpenCatalogue}
-              className="inline-flex items-center gap-1.5 min-h-[44px] text-sm font-medium text-[#5C534B] hover:text-[#2E2925] transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
+          <div className="mb-8">
+            <h2
+              className="text-2xl sm:text-3xl font-medium text-[#2E2925]"
+              style={{ fontFamily: 'var(--font-serif-story)' }}
             >
-              <span>View all {EXPERIENCE_TEMPLATES.length} templates</span>
-              <ArrowRight className="w-4 h-4" aria-hidden="true" />
-            </button>
+              Featured experiences
+            </h2>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8">
@@ -204,8 +209,6 @@ export const WhiskerHome: React.FC<WhiskerHomeProps> = ({
                       <span>{formatInfo.name}</span>
                       <span aria-hidden="true"> · </span>
                       <span>{template.primaryOccasionLabel}</span>
-                      <span aria-hidden="true"> · </span>
-                      <span className="text-[#4E6B53] font-medium">Available now</span>
                     </p>
 
                     <h3
@@ -275,8 +278,8 @@ export const WhiskerHome: React.FC<WhiskerHomeProps> = ({
                   accentBg={format.accentBg}
                   illustration={<FormatIllustration format={format.id} />}
                   countLabel={`${items.length} ${items.length === 1 ? 'template' : 'templates'}`}
-                  statusLabel={availableCount > 0 ? `${availableCount} ready` : 'Coming soon'}
-                  statusHighlight={availableCount > 0}
+                  statusLabel={availableCount > 0 ? '' : 'Coming soon'}
+                  statusHighlight={false}
                   onClick={() => onSelectFormat(format.id)}
                 />
               );
@@ -314,8 +317,8 @@ export const WhiskerHome: React.FC<WhiskerHomeProps> = ({
                   accentBg={occasion.accentBg}
                   illustration={<OccasionIllustration occasion={occasion.id} />}
                   countLabel={`${matching.length} ${matching.length === 1 ? 'idea' : 'ideas'}`}
-                  statusLabel={readyCount > 0 ? `${readyCount} ready` : 'Coming soon'}
-                  statusHighlight={readyCount > 0}
+                  statusLabel={readyCount > 0 ? '' : 'Coming soon'}
+                  statusHighlight={false}
                   onClick={() => onSelectOccasion(occasion.id)}
                 />
               );

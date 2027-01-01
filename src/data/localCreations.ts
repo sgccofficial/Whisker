@@ -57,6 +57,39 @@ import {
 } from './occasionCardStorage';
 
 const BEST_FRIEND_CARD_STORAGE_KEY = 'whisker_experience_v1';
+const LOCAL_CREATION_TITLES_KEY = 'whisker_local_creation_titles_v1';
+
+function loadLocalCreationTitleOverrides(): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_CREATION_TITLES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, string>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalCreationTitleOverrides(map: Record<string, string>): void {
+  try {
+    window.localStorage.setItem(LOCAL_CREATION_TITLES_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function renameLocalCreation(itemId: string, nextTitle: string): string {
+  const cleanTitle = nextTitle.trim().slice(0, 160);
+  if (!cleanTitle) {
+    throw new Error('Title cannot be empty.');
+  }
+  const overrides = loadLocalCreationTitleOverrides();
+  overrides[itemId] = cleanTitle;
+  saveLocalCreationTitleOverrides(overrides);
+  return cleanTitle;
+}
 
 export interface LocalCreationItem {
   id: string;
@@ -389,7 +422,11 @@ export function loadLocalCreations(): LocalCreationItem[] {
     // Ignore restricted storage access
   }
 
-  return items;
+  const titleOverrides = loadLocalCreationTitleOverrides();
+  return items.map((item) => {
+    const override = titleOverrides[item.id]?.trim();
+    return override ? { ...item, title: override } : item;
+  });
 }
 
 /**
@@ -400,6 +437,11 @@ export function removeLocalCreation(item: LocalCreationItem): void {
     window.localStorage.removeItem(item.storageKey);
     if (item.secondaryStorageKey) {
       window.localStorage.removeItem(item.secondaryStorageKey);
+    }
+    const overrides = loadLocalCreationTitleOverrides();
+    if (item.id in overrides) {
+      delete overrides[item.id];
+      saveLocalCreationTitleOverrides(overrides);
     }
     if (item.cleanup) {
       item.cleanup();
